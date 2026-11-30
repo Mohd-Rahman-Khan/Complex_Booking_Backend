@@ -32,6 +32,9 @@ const coachBookingLockSchema = new mongoose.Schema(
   },
 );
 
+// Prevent coach double booking
+// Across all complexes and sports
+
 coachBookingLockSchema.index(
   {
     coachId: 1,

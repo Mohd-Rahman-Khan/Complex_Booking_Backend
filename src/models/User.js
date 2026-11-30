@@ -28,31 +28,45 @@ const userSchema = new mongoose.Schema(
       default: "",
     },
 
+    // ======================================
+    // USER ROLES
+    // ======================================
+
     role: {
       type: String,
       enum: ["customer", "complex_admin", "sport_admin", "coach"],
       default: "customer",
       required: true,
     },
+
+    // Admin who created Subadmin or Coach
+
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       default: null,
       index: true,
     },
+
     complexId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Complex",
       default: null,
     },
 
-    // Optional: for admin password login if needed
+    // ======================================
+    // OPTIONAL PASSWORD LOGIN
+    // ======================================
+
     password: {
       type: String,
       select: false,
     },
 
-    // OTP fields
+    // ======================================
+    // OTP AUTHENTICATION
+    // ======================================
+
     otpHash: {
       type: String,
       select: false,
@@ -62,9 +76,11 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
+
     otpAttempts: {
       type: Number,
       default: 0,
+      min: 0,
       select: false,
     },
 
@@ -73,6 +89,10 @@ const userSchema = new mongoose.Schema(
       default: null,
       select: false,
     },
+
+    // ======================================
+    // ACCOUNT STATUS
+    // ======================================
 
     isPhoneVerified: {
       type: Boolean,
@@ -93,5 +113,17 @@ const userSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+// ==========================================
+// INDEXES
+// ==========================================
+
+// Fetch admin's coaches and subadmins
+
+userSchema.index({
+  createdBy: 1,
+  role: 1,
+  isActive: 1,
+});
 
 module.exports = mongoose.model("User", userSchema);

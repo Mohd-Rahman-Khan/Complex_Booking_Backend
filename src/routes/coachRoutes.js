@@ -4,19 +4,13 @@ const router = express.Router();
 
 const coachController = require("../controllers/coachController");
 
-const coachDashboardController = require("../controllers/coachDashboardController");
-
 const authMiddleware = require("../middleware/authMiddleware");
 
 // ==========================================
 // PUBLIC CUSTOMER APIs
 // ==========================================
 
-// Get available coaches for selected booking
-
 router.get("/availability", coachController.getAvailableCoaches);
-
-// Get coaches assigned to complex sport
 
 router.get(
   "/complex/:complexId/sport/:sportId",
@@ -29,39 +23,41 @@ router.get(
 
 router.use(authMiddleware);
 
-// Create coach
+// ==========================================
+// COMPLEX ADMIN APIs
+// ==========================================
 
 router.post("/", coachController.createCoach);
 
-// Get admin's coaches
-
 router.get("/my", coachController.getMyCoaches);
 
-// Get sport admin's assigned coaches
+// ==========================================
+// SPORT ADMIN APIs
+// ==========================================
 
 router.get("/my-assigned", coachController.getSubadminCoaches);
 
-// Coach profile
+// ==========================================
+// COACH APIs
+// ==========================================
 
-router.get("/profile", coachDashboardController.getProfile);
+router.get("/profile", coachController.getProfile);
 
-// Coach dashboard
+router.get("/dashboard", coachController.getDashboard);
 
-router.get("/dashboard", coachDashboardController.getDashboard);
+router.get("/my-sports", coachController.getMySports);
 
-// Get coach details
+router.get("/my-bookings", coachController.getMyBookings);
+
+// ==========================================
+// COACH MANAGEMENT APIs
+// ==========================================
 
 router.get("/:coachId", coachController.getCoachById);
 
-// Update coach
-
 router.put("/:coachId", coachController.updateCoach);
 
-// Activate / deactivate coach
-
 router.patch("/:coachId/status", coachController.updateCoachStatus);
-
-// Assign / unassign coach
 
 router.patch("/:coachId/assign-sport", coachController.assignCoach);
 

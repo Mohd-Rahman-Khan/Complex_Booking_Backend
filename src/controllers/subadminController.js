@@ -831,6 +831,17 @@ exports.getMyBookings = async (req, res) => {
         totalAmount,
 
         createdAt: booking.createdAt,
+        hasCoach: Boolean(booking.coachId),
+
+        coachId: booking.coachId || null,
+
+        coachName: booking.coachDetails?.name || null,
+
+        coachDetails: booking.coachDetails || null,
+
+        coachAmount: Number(
+          booking.price?.coachAmount ?? booking.coachDetails?.amount ?? 0,
+        ),
       };
     });
 

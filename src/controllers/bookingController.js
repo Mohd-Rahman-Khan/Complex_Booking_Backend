@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const crypto = require("crypto");
 
+const User = require("../models/User");
 const Complex = require("../models/Complex");
 const Booking = require("../models/Booking");
 const BookingDayLock = require("../models/BookingDayLock");
@@ -17,6 +18,13 @@ const {
 
 const { calculateBookingPrice } = require("../utils/pricingUtils");
 
+const {
+  getAvailableCoach,
+  reserveCoach,
+  releaseCoach,
+  addCoachPrice,
+} = require("../utils/coachBookingService");
+
 // ==========================================
 // BOOKING CONFIGURATION
 // ==========================================
@@ -25,6 +33,115 @@ const MIN_BOOKING_DURATION = 15;
 const MAX_BOOKING_DURATION = 1440;
 const BOOKING_INTERVAL = 15;
 const START_TIME_INTERVAL = 60;
+
+// ==========================================
+// HELPERS
+// ==========================================
+
+const createError = (message, statusCode = 400) => {
+  const error = new Error(message);
+
+  error.statusCode = statusCode;
+
+  return error;
+};
+
+const isValidId = (id) => {
+  return typeof id === "string" && mongoose.Types.ObjectId.isValid(id);
+};
+
+const normalizeCoachId = (coachId) => {
+  if (coachId === null || coachId === undefined || coachId === "") {
+    return null;
+  }
+
+  if (!isValidId(coachId)) {
+    throw createError("Invalid coach ID");
+  }
+
+  return coachId;
+};
+
+const roundAmount = (amount) => {
+  return Math.round(amount * 100) / 100;
+};
+
+const getAmount = (value) => {
+  const amount = Number(value || 0);
+
+  return Number.isFinite(amount) ? amount : 0;
+};
+
+const getActiveCustomer = async (req, session = null) => {
+  if (!req.user?.userId) {
+    throw createError("User authentication required", 401);
+  }
+
+  const user = await User.findOne({
+    _id: req.user.userId,
+    role: "customer",
+    isActive: true,
+  }).session(session);
+
+  if (!user) {
+    throw createError("Customer access required", 403);
+  }
+
+  return user;
+};
+
+const getBookingErrorResponse = (res, error, fallbackMessage) => {
+  console.error("BOOKING ERROR:", {
+    name: error.name,
+    message: error.message,
+    code: error.code,
+    stack: error.stack,
+  });
+
+  const duplicateLock =
+    error.code === 11000 ||
+    error.writeErrors?.some((item) => item.code === 11000);
+
+  if (duplicateLock) {
+    return res.status(409).json({
+      success: false,
+      message:
+        "Ground or coach has just been booked. Please select another time.",
+    });
+  }
+
+  if (error.code === 20 && error.message?.includes("replica set")) {
+    return res.status(503).json({
+      success: false,
+      message: "MongoDB replica set is required for booking transactions.",
+    });
+  }
+
+  if (error.name === "ValidationError") {
+    return res.status(400).json({
+      success: false,
+      message: "Booking validation failed",
+      ...(process.env.NODE_ENV === "development"
+        ? { details: error.message }
+        : {}),
+    });
+  }
+
+  const statusCode = error.statusCode || 500;
+
+  return res.status(statusCode).json({
+    success: false,
+
+    message: statusCode < 500 ? error.message : fallbackMessage,
+
+    ...(process.env.NODE_ENV === "development"
+      ? {
+          details: error.message,
+          errorCode: error.code,
+        }
+      : {}),
+  });
+};
 
 // ==========================================
 // 1. VALIDATE BOOKING CONTEXT
@@ -36,89 +153,99 @@ const getBookingContext = async ({
   bookingDate,
   startTime,
   durationMinutes,
+  session = null,
 }) => {
   // Validate IDs
-  if (
-    !mongoose.Types.ObjectId.isValid(complexId) ||
-    !mongoose.Types.ObjectId.isValid(sportId)
-  ) {
-    throw new Error("Invalid complex or sport ID");
+
+  if (!isValidId(complexId) || !isValidId(sportId)) {
+    throw createError("Invalid complex or sport ID");
   }
 
   // Validate booking date
+
   if (!isValidDate(bookingDate)) {
-    throw new Error("Valid bookingDate is required in YYYY-MM-DD format");
+    throw createError("Valid bookingDate is required in YYYY-MM-DD format");
   }
 
   // Validate start time
+
   if (
     typeof startTime !== "string" ||
     !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)
   ) {
-    throw new Error("Valid startTime is required in HH:mm format");
+    throw createError("Valid startTime is required in HH:mm format");
   }
 
   const start = timeToMinutes(startTime);
 
   if (!Number.isInteger(start) || start < 0 || start >= 1440) {
-    throw new Error("Invalid booking start time");
+    throw createError("Invalid booking start time");
   }
 
   // Validate duration
+
   if (
     !Number.isInteger(durationMinutes) ||
     durationMinutes < MIN_BOOKING_DURATION ||
     durationMinutes > MAX_BOOKING_DURATION ||
     durationMinutes % BOOKING_INTERVAL !== 0
   ) {
-    throw new Error(
+    throw createError(
       "Duration must be between 15 and 1440 minutes in 15-minute increments",
     );
   }
 
   // Validate booking lock interval
+
   if (start % BOOKING_INTERVAL !== 0) {
-    throw new Error("Booking start time must be in 15-minute increments");
+    throw createError("Booking start time must be in 15-minute increments");
   }
 
   const end = start + durationMinutes;
 
   // Prevent midnight crossing
+
   if (end > 1440) {
-    throw new Error("Booking cannot cross midnight");
+    throw createError("Booking cannot cross midnight");
   }
 
   // Fetch active complex
+
   const complex = await Complex.findOne({
     _id: complexId,
     isActive: true,
-  });
+  }).session(session);
 
   if (!complex) {
-    throw new Error("Complex not found or inactive");
+    throw createError("Complex not found or inactive", 404);
   }
 
   // Find embedded sport
+
   const sport = complex.sports.id(sportId);
 
   if (!sport || !sport.isActive) {
-    throw new Error("Sport not found or inactive in this complex");
+    throw createError("Sport not found or inactive in this complex", 404);
   }
 
   // Validate booking window
+
   if (!isBookingWindowValid(bookingDate, sport.bookingWindowDays)) {
-    throw new Error(
+    throw createError(
       `Bookings are allowed only within ${sport.bookingWindowDays} days`,
     );
   }
 
   // Check unavailable dates
+
   if (isDateUnavailable(complex, bookingDate)) {
-    throw new Error("Complex is unavailable on this date");
+    throw createError("Complex is unavailable on this date", 409);
   }
 
   // Opening and closing time
+
   const opening = timeToMinutes(complex.openingTime);
+
   const closing = timeToMinutes(complex.closingTime);
 
   if (
@@ -126,46 +253,49 @@ const getBookingContext = async ({
     !Number.isInteger(closing) ||
     closing <= opening
   ) {
-    throw new Error("Invalid complex opening or closing time");
+    throw createError("Invalid complex opening or closing time");
   }
 
   // Check operating hours
+
   if (start < opening || end > closing) {
-    throw new Error(
+    throw createError(
       `Booking must be between ${complex.openingTime} and ${complex.closingTime}`,
     );
   }
 
-  // ==========================================
+  // ======================================
   // DYNAMIC SLOT VALIDATION
-  // ==========================================
-
-  // No dependency on configured sport.slots
-  // Start times are generated at 60-minute intervals
+  // ======================================
 
   const isValidDynamicStart = (start - opening) % START_TIME_INTERVAL === 0;
 
   if (!isValidDynamicStart) {
-    throw new Error("Please select a valid booking start time");
+    throw createError("Please select a valid booking start time");
   }
 
   // Current date
+
   const today = new Date();
 
   const todayString = [
     today.getFullYear(),
+
     String(today.getMonth() + 1).padStart(2, "0"),
+
     String(today.getDate()).padStart(2, "0"),
   ].join("-");
 
   // Prevent past date booking
+
   if (bookingDate < todayString) {
-    throw new Error("Cannot create a booking for a past date");
+    throw createError("Cannot create a booking for a past date");
   }
 
   // Prevent past time booking
+
   if (bookingDate === todayString && start <= getCurrentMinutes()) {
-    throw new Error("Cannot book a time that has already passed");
+    throw createError("Cannot book a time that has already passed");
   }
 
   return {
@@ -182,15 +312,128 @@ const getBookingContext = async ({
 // 2. GET EXISTING BOOKINGS
 // ==========================================
 
-const getExistingBookings = async ({ complexId, sportId, bookingDate }) => {
+const getExistingBookings = async ({
+  complexId,
+  sportId,
+  bookingDate,
+  session = null,
+}) => {
   return Booking.find({
     complexId,
     sportId,
     bookingDate,
-
-    // Only confirmed bookings
     status: "confirmed",
-  }).select("startTime endTime status");
+  })
+    .select("startTime endTime status")
+    .session(session)
+    .lean();
+};
+
+// ==========================================
+// VALIDATE GROUND AVAILABILITY
+// ==========================================
+
+const validateGroundAvailability = async ({
+  complexId,
+  sportId,
+  bookingDate,
+  context,
+  session = null,
+}) => {
+  const bookings = await getExistingBookings({
+    complexId,
+    sportId,
+    bookingDate,
+    session,
+  });
+
+  if (hasBookingOverlap(context.start, context.end, bookings)) {
+    throw createError("Selected time is already booked", 409);
+  }
+
+  const existingLock = await BookingDayLock.exists({
+    complexId,
+    sportId,
+    bookingDate,
+
+    bucketStart: {
+      $gte: context.start,
+      $lt: context.end,
+    },
+  }).session(session);
+
+  if (existingLock) {
+    throw createError("Selected time is already reserved", 409);
+  }
+};
+
+// ==========================================
+// CALCULATE GROUND + COACH PRICE
+// ==========================================
+
+const getFinalBookingPrice = async ({
+  context,
+  bookingDate,
+  coachId,
+  session = null,
+}) => {
+  // Existing dynamic ground pricing
+
+  const groundPrice = calculateBookingPrice({
+    sport: context.sport,
+    bookingDate,
+    start: context.start,
+    end: context.end,
+  });
+
+  let coachDetails = null;
+
+  // Coach is optional
+
+  if (coachId) {
+    coachDetails = await getAvailableCoach({
+      coachId,
+
+      complex: context.complex,
+
+      sport: context.sport,
+
+      bookingDate,
+
+      start: context.start,
+
+      end: context.end,
+
+      session,
+    });
+  }
+
+  const price = addCoachPrice(groundPrice, coachDetails);
+
+  return {
+    price,
+    coachDetails,
+  };
+};
+
+// ==========================================
+// FORMAT COACH DETAILS
+// ==========================================
+
+const formatCoachDetails = (coachDetails) => {
+  if (!coachDetails) {
+    return null;
+  }
+
+  return {
+    name: coachDetails.name,
+
+    specialization: coachDetails.specialization || "",
+
+    hourlyFee: coachDetails.hourlyFee,
+
+    amount: coachDetails.amount,
+  };
 };
 
 // ==========================================
@@ -200,10 +443,21 @@ const getExistingBookings = async ({ complexId, sportId, bookingDate }) => {
 
 exports.pricePreview = async (req, res) => {
   try {
-    const { complexId, sportId, bookingDate, startTime, durationMinutes } =
-      req.body;
+    await getActiveCustomer(req);
 
-    // Validate booking
+    const {
+      complexId,
+      sportId,
+      bookingDate,
+      startTime,
+      durationMinutes,
+      coachId: requestedCoachId = null,
+    } = req.body;
+
+    const coachId = normalizeCoachId(requestedCoachId);
+
+    // Validate booking context
+
     const context = await getBookingContext({
       complexId,
       sportId,
@@ -212,31 +466,26 @@ exports.pricePreview = async (req, res) => {
       durationMinutes,
     });
 
-    // Fetch existing confirmed bookings
-    const bookings = await getExistingBookings({
+    // Validate ground availability
+
+    await validateGroundAvailability({
       complexId,
       sportId,
       bookingDate,
+      context,
     });
 
-    // Check overlapping bookings
-    if (hasBookingOverlap(context.start, context.end, bookings)) {
-      return res.status(409).json({
-        success: false,
-        message: "Selected time is already booked",
-      });
-    }
+    // Calculate ground and optional coach price
 
-    // Calculate dynamic price
-    const price = calculateBookingPrice({
-      sport: context.sport,
+    const { price, coachDetails } = await getFinalBookingPrice({
+      context,
       bookingDate,
-      start: context.start,
-      end: context.end,
+      coachId,
     });
 
     return res.status(200).json({
       success: true,
+
       message: "Price calculated successfully",
 
       data: {
@@ -244,18 +493,28 @@ exports.pricePreview = async (req, res) => {
         sportId,
         bookingDate,
         startTime,
+
         endTime: minutesToTime(context.end),
+
         durationMinutes,
+
+        // Coach information
+
+        hasCoach: Boolean(coachDetails),
+
+        coachId: coachDetails?.coachId || null,
+
+        coachDetails: formatCoachDetails(coachDetails),
+
+        // Final price
+
         price,
       },
     });
   } catch (error) {
-    console.error("Price Preview Error:", error.message);
+    console.error("Price Preview Error:", error);
 
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Unable to calculate price",
-    });
+    return getBookingErrorResponse(res, error, "Unable to calculate price");
   }
 };
 
@@ -264,22 +523,38 @@ exports.pricePreview = async (req, res) => {
 // POST /api/bookings
 // ==========================================
 
+// ==========================================
+// CREATE BOOKING API
+// POST /api/bookings
+// Supports standalone MongoDB
+// ==========================================
+
 exports.createBooking = async (req, res) => {
-  let createdBooking = null;
+  let bookingId = null;
+  let locksStarted = false;
+  let bookingWriteStarted = false;
+  let bookingCreated = false;
 
   try {
-    // Validate authenticated user
-    if (!req.user?.userId) {
-      return res.status(401).json({
-        success: false,
-        message: "User authentication required",
-      });
-    }
+    // Validate customer
 
-    const { complexId, sportId, bookingDate, startTime, durationMinutes } =
-      req.body;
+    const customer = await getActiveCustomer(req);
 
-    // Validate dynamic booking
+    const {
+      complexId,
+      sportId,
+      bookingDate,
+      startTime,
+      durationMinutes,
+      coachId: requestedCoachId = null,
+    } = req.body || {};
+
+    const coachId = normalizeCoachId(requestedCoachId);
+
+    // ======================================
+    // VALIDATE BOOKING CONTEXT
+    // ======================================
+
     const context = await getBookingContext({
       complexId,
       sportId,
@@ -288,65 +563,81 @@ exports.createBooking = async (req, res) => {
       durationMinutes,
     });
 
-    // Get already booked slots
-    const bookings = await getExistingBookings({
+    // ======================================
+    // CHECK GROUND AVAILABILITY
+    // ======================================
+
+    await validateGroundAvailability({
       complexId,
       sportId,
       bookingDate,
+      context,
     });
 
-    // Check overlapping bookings
-    if (hasBookingOverlap(context.start, context.end, bookings)) {
-      return res.status(409).json({
-        success: false,
-        message: "Selected time is already booked",
-      });
-    }
+    // ======================================
+    // CALCULATE GROUND + COACH PRICE
+    // ======================================
 
-    // Calculate actual backend price
-    const price = calculateBookingPrice({
-      sport: context.sport,
+    const { price, coachDetails } = await getFinalBookingPrice({
+      context,
       bookingDate,
-      start: context.start,
-      end: context.end,
+      coachId,
     });
 
-    // Generate unique booking number
+    // Generate booking ID
+
+    bookingId = new mongoose.Types.ObjectId();
+
+    // Generate booking number
+
     const bookingNumber = `SA-${Date.now()}-${crypto
       .randomBytes(3)
       .toString("hex")
       .toUpperCase()}`;
 
-    // ==========================================
-    // CREATE CONFIRMED BOOKING
-    // ==========================================
+    // Prepare booking document
 
-    createdBooking = await Booking.create({
+    const booking = new Booking({
+      _id: bookingId,
+
       bookingNumber,
 
-      userId: req.user.userId,
+      userId: customer._id,
 
       complexId,
+
       sportId,
+
       bookingDate,
 
       startTime: minutesToTime(context.start),
+
       endTime: minutesToTime(context.end),
 
       durationMinutes,
 
+      // Optional coach
+
+      coachId: coachDetails?.coachId || null,
+
+      coachDetails: formatCoachDetails(coachDetails),
+
+      // Backend calculated price
+
       price,
 
-      // Direct confirmed booking
       status: "confirmed",
 
-      // Payment status is separate
       paymentStatus: "pending",
     });
 
-    // ==========================================
-    // RESERVE 15-MINUTE TIME BUCKETS
-    // ==========================================
+    // Validate booking before reserving locks
+
+    await booking.validate();
+
+    // ======================================
+    // PREPARE GROUND BOOKING LOCKS
+    // ======================================
 
     const lockDocuments = [];
 
@@ -357,24 +648,68 @@ exports.createBooking = async (req, res) => {
     ) {
       lockDocuments.push({
         complexId,
+
         sportId,
+
         bookingDate,
 
         bucketStart: minute,
 
-        bookingId: createdBooking._id,
+        bookingId,
       });
     }
 
-    // Prevent concurrent duplicate bookings
+    // ======================================
+    // RESERVE GROUND
+    // ======================================
+
+    locksStarted = true;
+
     await BookingDayLock.insertMany(lockDocuments, {
       ordered: true,
     });
 
+    console.log("Ground reserved:", String(bookingId));
+
+    // ======================================
+    // RESERVE COACH IF SELECTED
+    // ======================================
+
+    if (coachDetails) {
+      await reserveCoach({
+        coachId: coachDetails.coachId,
+
+        bookingId,
+
+        bookingDate,
+
+        start: context.start,
+
+        end: context.end,
+      });
+
+      console.log("Coach reserved:", String(coachDetails.coachId));
+    }
+
+    // ======================================
+    // SAVE BOOKING
+    // ======================================
+
+    bookingWriteStarted = true;
+
+    const createdBooking = await booking.save();
+
+    bookingCreated = true;
+
     console.log("Booking confirmed:", createdBooking.bookingNumber);
+
+    // ======================================
+    // SUCCESS RESPONSE
+    // ======================================
 
     return res.status(201).json({
       success: true,
+
       message: "Booking confirmed successfully",
 
       data: {
@@ -382,39 +717,63 @@ exports.createBooking = async (req, res) => {
       },
     });
   } catch (error) {
-    // Rollback booking if slot locking fails
-    if (createdBooking) {
-      await BookingDayLock.deleteMany({
-        bookingId: createdBooking._id,
-      }).catch((cleanupError) => {
-        console.error("Lock cleanup error:", cleanupError);
-      });
-
-      await Booking.deleteOne({
-        _id: createdBooking._id,
-      }).catch((cleanupError) => {
-        console.error("Booking cleanup error:", cleanupError);
-      });
-    }
-
-    // Handle duplicate booking buckets
-    if (
-      error.code === 11000 ||
-      error.writeErrors?.some((item) => item.code === 11000)
-    ) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "This time slot has just been booked. Please select another time.",
-      });
-    }
-
     console.error("Create Booking Error:", error);
 
-    return res.status(400).json({
-      success: false,
-      message: error.message || "Unable to create booking",
-    });
+    // ======================================
+    // MANUAL ROLLBACK
+    // ======================================
+
+    if (bookingId && locksStarted && !bookingCreated) {
+      try {
+        // Check whether booking was saved before
+        // a database/network error occurred.
+
+        const existingBooking = bookingWriteStarted
+          ? await Booking.findById(bookingId)
+          : null;
+
+        if (existingBooking) {
+          return res.status(201).json({
+            success: true,
+
+            message: "Booking confirmed successfully",
+
+            data: {
+              booking: existingBooking,
+            },
+          });
+        }
+
+        // Remove only locks created by this request.
+        // Also handles partially inserted locks.
+
+        const cleanupResults = await Promise.allSettled([
+          BookingDayLock.deleteMany({
+            bookingId,
+          }),
+
+          releaseCoach(bookingId),
+        ]);
+
+        cleanupResults.forEach((result) => {
+          if (result.status === "rejected") {
+            console.error(
+              "Booking lock cleanup failed:",
+              String(bookingId),
+              result.reason,
+            );
+          }
+        });
+      } catch (rollbackError) {
+        console.error(
+          "Booking rollback error:",
+          String(bookingId),
+          rollbackError,
+        );
+      }
+    }
+
+    return getBookingErrorResponse(res, error, "Unable to create booking");
   }
 };
 
@@ -423,76 +782,235 @@ exports.createBooking = async (req, res) => {
 // PATCH /api/bookings/:bookingId/cancel
 // ==========================================
 
+// ==========================================
+// CANCEL BOOKING API
+// PATCH /api/bookings/:bookingId/cancel
+// Supports standalone MongoDB
+// ==========================================
+
 exports.cancelBooking = async (req, res) => {
   try {
-    if (!req.user?.userId) {
-      return res.status(401).json({
-        success: false,
-        message: "User authentication required",
-      });
-    }
+    const customer = await getActiveCustomer(req);
 
     const { bookingId } = req.params;
 
     // Validate booking ID
-    if (!mongoose.Types.ObjectId.isValid(bookingId)) {
+
+    if (!isValidId(bookingId)) {
       return res.status(400).json({
         success: false,
+
         message: "Invalid booking ID",
       });
     }
 
-    // Find user's booking
+    // ======================================
+    // FIND CUSTOMER BOOKING
+    // ======================================
+
     const booking = await Booking.findOne({
       _id: bookingId,
-      userId: req.user.userId,
+
+      userId: customer._id,
     });
 
     if (!booking) {
       return res.status(404).json({
         success: false,
+
         message: "Booking not found",
       });
     }
 
-    // Only confirmed booking can be cancelled
-    if (booking.status !== "confirmed") {
-      return res.status(400).json({
+    let cancelledBooking = booking;
+
+    // Allow retry for an already cancelled booking
+    // in case previous lock cleanup failed.
+
+    if (booking.status !== "cancelled") {
+      if (booking.status !== "confirmed") {
+        return res.status(400).json({
+          success: false,
+
+          message: "This booking cannot be cancelled",
+        });
+      }
+
+      // ======================================
+      // VALIDATE BOOKING DATE AND TIME
+      // ======================================
+
+      const today = new Date();
+
+      const todayString = [
+        today.getFullYear(),
+
+        String(today.getMonth() + 1).padStart(2, "0"),
+
+        String(today.getDate()).padStart(2, "0"),
+      ].join("-");
+
+      if (
+        booking.bookingDate < todayString ||
+        (booking.bookingDate === todayString &&
+          timeToMinutes(booking.startTime) <= getCurrentMinutes())
+      ) {
+        return res.status(400).json({
+          success: false,
+
+          message: "Started or completed bookings cannot be cancelled",
+        });
+      }
+
+      // ======================================
+      // UPDATE BOOKING STATUS
+      // ======================================
+
+      const cancellationReason =
+        typeof req.body?.reason === "string" && req.body.reason.trim()
+          ? req.body.reason.trim()
+          : "Cancelled by customer";
+
+      cancelledBooking = await Booking.findOneAndUpdate(
+        {
+          _id: bookingId,
+
+          userId: customer._id,
+
+          status: "confirmed",
+        },
+        {
+          $set: {
+            status: "cancelled",
+
+            cancelledAt: new Date(),
+
+            cancellationReason,
+          },
+        },
+        {
+          new: true,
+
+          runValidators: true,
+        },
+      );
+
+      if (!cancelledBooking) {
+        cancelledBooking = await Booking.findOne({
+          _id: bookingId,
+          userId: customer._id,
+          status: "cancelled",
+        });
+
+        if (!cancelledBooking) {
+          return res.status(409).json({
+            success: false,
+
+            message: "Booking status changed. Please refresh.",
+          });
+        }
+      }
+    }
+
+    // ======================================
+    // RELEASE GROUND AND COACH LOCKS
+    // ======================================
+
+    const cleanupResults = await Promise.allSettled([
+      BookingDayLock.deleteMany({
+        bookingId: cancelledBooking._id,
+      }),
+
+      releaseCoach(cancelledBooking._id),
+    ]);
+
+    const cleanupFailed = cleanupResults.some(
+      (result) => result.status === "rejected",
+    );
+
+    if (cleanupFailed) {
+      console.error(
+        "Cancellation lock cleanup failed:",
+        bookingId,
+        cleanupResults,
+      );
+
+      return res.status(503).json({
         success: false,
-        message: "This booking cannot be cancelled",
+
+        message:
+          "Booking cancelled but slot release is incomplete. Retry cancellation.",
+
+        data: {
+          booking: cancelledBooking,
+        },
       });
     }
 
-    // Update booking status
-    booking.status = "cancelled";
+    console.log("Booking cancelled:", cancelledBooking.bookingNumber);
 
-    booking.cancelledAt = new Date();
-
-    booking.cancellationReason = req.body?.reason || "Cancelled by customer";
-
-    await booking.save();
-
-    // Release reserved booking buckets
-    await BookingDayLock.deleteMany({
-      bookingId: booking._id,
-    });
+    // ======================================
+    // SUCCESS RESPONSE
+    // ======================================
 
     return res.status(200).json({
       success: true,
+
       message: "Booking cancelled successfully",
 
       data: {
-        booking,
+        booking: cancelledBooking,
       },
     });
   } catch (error) {
     console.error("Cancel Booking Error:", error);
 
-    return res.status(500).json({
-      success: false,
-      message: "Unable to cancel booking",
-    });
+    return getBookingErrorResponse(res, error, "Unable to cancel booking");
   }
+};
+
+// ==========================================
+// FORMAT BOOKING RESPONSE
+// ==========================================
+
+const formatBooking = (booking, complexMap) => {
+  const complex = complexMap.get(String(booking.complexId));
+
+  const sport = complex?.sports?.find(
+    (item) => String(item._id) === String(booking.sportId),
+  );
+
+  return {
+    ...booking,
+
+    groundName: complex?.name || "Sports Complex",
+
+    complexName: complex?.name || "Sports Complex",
+
+    groundLocation: [complex?.address, complex?.city]
+      .filter(Boolean)
+      .join(", "),
+
+    sportName: sport?.name || "Sport",
+
+    sportIcon: sport?.icon || "🏆",
+
+    // Coach information
+
+    hasCoach: Boolean(booking.coachId),
+
+    coachId: booking.coachId || null,
+
+    coachName: booking.coachDetails?.name || null,
+
+    coachDetails: booking.coachId ? booking.coachDetails || null : null,
+
+    coachAmount: getAmount(
+      booking.price?.coachAmount ?? booking.coachDetails?.amount,
+    ),
+
+    totalAmount: getAmount(booking.price?.totalAmount),
+  };
 };
 
 // ==========================================
@@ -512,6 +1030,7 @@ exports.getMyBookings = async (req, res) => {
     }
 
     // Fetch logged-in user's bookings
+
     const bookings = await Booking.find({
       userId,
     })
@@ -521,7 +1040,8 @@ exports.getMyBookings = async (req, res) => {
       })
       .lean();
 
-    // Fetch all related complexes
+    // Fetch related complexes
+
     const complexIds = [
       ...new Set(bookings.map((item) => String(item.complexId))),
     ];
@@ -535,35 +1055,20 @@ exports.getMyBookings = async (req, res) => {
       .lean();
 
     // Create complex lookup map
+
     const complexMap = new Map(
       complexes.map((item) => [String(item._id), item]),
     );
 
     // Format booking response
-    const formattedBookings = bookings.map((booking) => {
-      const complex = complexMap.get(String(booking.complexId));
 
-      const sport = complex?.sports?.find(
-        (item) => String(item._id) === String(booking.sportId),
-      );
-
-      return {
-        ...booking,
-
-        groundName: complex?.name || "Sports Complex",
-
-        groundLocation: [complex?.address, complex?.city]
-          .filter(Boolean)
-          .join(", "),
-
-        sportName: sport?.name || "Sport",
-
-        sportIcon: sport?.icon || "🏆",
-      };
-    });
+    const formattedBookings = bookings.map((booking) =>
+      formatBooking(booking, complexMap),
+    );
 
     return res.status(200).json({
       success: true,
+
       message: "Bookings fetched successfully",
 
       count: formattedBookings.length,
@@ -598,23 +1103,34 @@ exports.getAdminBookings = async (req, res) => {
       });
     }
 
-    // ==========================================
+    // Validate admin role
+
+    const admin = await User.findOne({
+      _id: adminId,
+      role: "complex_admin",
+      isActive: true,
+    }).lean();
+
+    if (!admin) {
+      return res.status(403).json({
+        success: false,
+        message: "Complex admin access required",
+      });
+    }
+
+    // ======================================
     // GET ALL COMPLEXES OWNED BY ADMIN
-    // ==========================================
+    // ======================================
 
     const complexes = await Complex.find({
-      adminId,
+      adminId: admin._id,
     }).lean();
 
     const complexIds = complexes.map((item) => item._id);
 
-    console.log("Admin ID:", adminId);
-
-    console.log("Admin Complex IDs:", complexIds);
-
-    // ==========================================
+    // ======================================
     // FETCH BOOKINGS ACROSS ALL COMPLEXES
-    // ==========================================
+    // ======================================
 
     const bookings = await Booking.find({
       complexId: {
@@ -629,61 +1145,99 @@ exports.getAdminBookings = async (req, res) => {
       })
       .lean();
 
-    console.log("Total Admin Bookings:", bookings.length);
-
     // Create complex lookup map
+
     const complexMap = new Map(
       complexes.map((item) => [String(item._id), item]),
     );
 
     // Format booking response
-    const formattedBookings = bookings.map((booking) => {
-      const complex = complexMap.get(String(booking.complexId));
 
-      const sport = complex?.sports?.find(
-        (item) => String(item._id) === String(booking.sportId),
-      );
+    const formattedBookings = bookings.map((booking) => ({
+      ...formatBooking(booking, complexMap),
 
-      return {
-        ...booking,
+      customerName: booking.userId?.name || "Customer",
 
-        groundName: complex?.name || "Sports Complex",
+      customerMobile: booking.userId?.mobile || booking.userId?.phone || "",
+    }));
 
-        groundLocation: [complex?.address, complex?.city]
-          .filter(Boolean)
-          .join(", "),
-
-        sportName: sport?.name || "Sport",
-
-        sportIcon: sport?.icon || "🏆",
-
-        customerName: booking.userId?.name || "Customer",
-
-        customerMobile: booking.userId?.mobile || booking.userId?.phone || "",
-      };
-    });
-
-    // ==========================================
+    // ======================================
     // BOOKING STATISTICS
-    // ==========================================
+    // ======================================
 
     const confirmed = bookings.filter((item) => item.status === "confirmed");
 
     const cancelled = bookings.filter((item) => item.status === "cancelled");
 
-    // Total value of confirmed reservations
-    const totalBookingAmount = confirmed.reduce(
-      (total, item) => total + Number(item.price?.totalAmount || 0),
-      0,
+    const paidBookings = confirmed.filter(
+      (item) => item.paymentStatus === "paid",
     );
 
-    // Actual paid revenue from confirmed bookings
-    const revenue = confirmed
-      .filter((item) => item.paymentStatus === "paid")
-      .reduce((total, item) => total + Number(item.price?.totalAmount || 0), 0);
+    const withCoach = confirmed.filter((item) => Boolean(item.coachId));
+
+    const withoutCoach = confirmed.filter((item) => !item.coachId);
+
+    // Total confirmed booking amount
+
+    const totalBookingAmount = roundAmount(
+      confirmed.reduce(
+        (total, item) => total + getAmount(item.price?.totalAmount),
+        0,
+      ),
+    );
+
+    // Paid revenue
+
+    const revenue = roundAmount(
+      paidBookings.reduce(
+        (total, item) => total + getAmount(item.price?.totalAmount),
+        0,
+      ),
+    );
+
+    // Total confirmed coaching charges
+    // Excluding GST
+
+    const totalCoachAmount = roundAmount(
+      withCoach.reduce(
+        (total, item) =>
+          total +
+          getAmount(item.price?.coachAmount ?? item.coachDetails?.amount),
+        0,
+      ),
+    );
+
+    // Total ground booking charges
+    // Includes ground GST as defined in service
+
+    const totalGroundAmount = roundAmount(
+      confirmed.reduce((total, item) => {
+        const groundAmount = item.price?.groundAmount;
+
+        if (
+          groundAmount !== undefined &&
+          groundAmount !== null &&
+          (item.coachId || Number(groundAmount) > 0)
+        ) {
+          return total + getAmount(groundAmount);
+        }
+
+        return total + getAmount(item.price?.totalAmount);
+      }, 0),
+    );
+
+    const paidCoachAmount = roundAmount(
+      paidBookings.reduce(
+        (total, item) =>
+          total +
+          getAmount(item.price?.coachAmount ?? item.coachDetails?.amount),
+        0,
+      ),
+    );
 
     return res.status(200).json({
       success: true,
+
       message: "Admin bookings fetched successfully",
 
       data: {
@@ -706,6 +1260,18 @@ exports.getAdminBookings = async (req, res) => {
           totalBookingAmount,
 
           revenue,
+
+          // Coach statistics
+
+          bookingsWithCoach: withCoach.length,
+
+          bookingsWithoutCoach: withoutCoach.length,
+
+          totalGroundAmount,
+
+          totalCoachAmount,
+
+          paidCoachAmount,
         },
 
         bookings: formattedBookings,

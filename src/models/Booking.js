@@ -1,5 +1,205 @@
 const mongoose = require("mongoose");
 
+// ==========================================
+// COACH DETAILS SNAPSHOT
+// ==========================================
+
+const coachDetailsSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      default: "",
+    },
+
+    specialization: {
+      type: String,
+      default: "",
+    },
+
+    hourlyFee: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    amount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
+// ==========================================
+// PRICE BREAKDOWN SCHEMA
+// ==========================================
+
+const priceBreakdownSchema = new mongoose.Schema(
+  {
+    label: {
+      type: String,
+      default: "",
+    },
+
+    startMinutes: {
+      type: Number,
+      required: true,
+    },
+
+    endMinutes: {
+      type: Number,
+      required: true,
+    },
+
+    startTime: {
+      type: String,
+      required: true,
+    },
+
+    endTime: {
+      type: String,
+      required: true,
+    },
+
+    durationMinutes: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+
+    hourlyRate: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    isPeak: {
+      type: Boolean,
+      default: false,
+    },
+
+    isWeekend: {
+      type: Boolean,
+      default: false,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
+// ==========================================
+// BOOKING PRICE SCHEMA
+// ==========================================
+
+const bookingPriceSchema = new mongoose.Schema(
+  {
+    // Ground base amount before GST
+
+    baseAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    // Ground final amount including GST
+    // No default for backward compatibility
+
+    groundAmount: {
+      type: Number,
+      min: 0,
+    },
+
+    // Coach fee excluding GST
+
+    coachAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    // Discount on ground booking
+
+    discountAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    // Ground taxable amount
+
+    taxableAmount: {
+      type: Number,
+      min: 0,
+    },
+
+    // Ground GST percentage
+
+    gstPercentage: {
+      type: Number,
+      default: 18,
+      min: 0,
+    },
+
+    // Combined ground and coach GST
+
+    gstAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    // Coach GST
+
+    coachGstAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    // Final payable amount
+
+    totalAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    durationMinutes: {
+      type: Number,
+      min: 15,
+    },
+
+    isWeekend: {
+      type: Boolean,
+      default: false,
+    },
+
+    // Dynamic ground pricing breakdown
+
+    breakdown: {
+      type: [priceBreakdownSchema],
+      default: [],
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
+// ==========================================
+// MAIN BOOKING SCHEMA
+// ==========================================
+
 const bookingSchema = new mongoose.Schema(
   {
     bookingNumber: {
@@ -8,12 +208,20 @@ const bookingSchema = new mongoose.Schema(
       required: true,
     },
 
+    // ======================================
+    // CUSTOMER DETAILS
+    // ======================================
+
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
       index: true,
     },
+
+    // ======================================
+    // COMPLEX AND SPORT
+    // ======================================
 
     complexId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -22,17 +230,24 @@ const bookingSchema = new mongoose.Schema(
       index: true,
     },
 
-    // References Complex.sports._id (embedded sport)
+    // Embedded Complex.sports._id
+
     sportId: {
       type: mongoose.Schema.Types.ObjectId,
       required: true,
       index: true,
     },
 
+    // ======================================
+    // BOOKING DATE AND TIME
+    // ======================================
+
     bookingDate: {
       type: String,
       required: true,
       index: true,
+
+      match: [/^\d{4}-\d{2}-\d{2}$/, "Booking date must be YYYY-MM-DD"],
     },
 
     startTime: {
@@ -49,49 +264,19 @@ const bookingSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 15,
-    },
+      max: 1440,
 
-    price: {
-      baseAmount: {
-        type: Number,
-        required: true,
-      },
-      groundAmount: {
-        type: Number,
-        default: 0,
-      },
+      validate: {
+        validator: (value) => Number.isInteger(value) && value % 15 === 0,
 
-      coachAmount: {
-        type: Number,
-        default: 0,
-      },
-
-      discountAmount: {
-        type: Number,
-        default: 0,
-      },
-
-      gstPercentage: {
-        type: Number,
-        default: 18,
-      },
-
-      gstAmount: {
-        type: Number,
-        default: 0,
-      },
-
-      totalAmount: {
-        type: Number,
-        required: true,
+        message: "Duration must be in 15-minute increments",
       },
     },
 
-    couponId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Coupon",
-      default: null,
-    },
+    // ======================================
+    // OPTIONAL COACH BOOKING
+    // ======================================
+
     coachId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Coach",
@@ -99,27 +284,37 @@ const bookingSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Store coach details at booking time
+    // Future coach price changes will not
+    // affect existing bookings.
+
     coachDetails: {
-      name: {
-        type: String,
-        default: "",
-      },
-
-      specialization: {
-        type: String,
-        default: "",
-      },
-
-      hourlyFee: {
-        type: Number,
-        default: 0,
-      },
-
-      amount: {
-        type: Number,
-        default: 0,
-      },
+      type: coachDetailsSchema,
+      default: null,
     },
+
+    // ======================================
+    // BOOKING PRICE
+    // ======================================
+
+    price: {
+      type: bookingPriceSchema,
+      required: true,
+    },
+
+    // ======================================
+    // COUPON
+    // ======================================
+
+    couponId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Coupon",
+      default: null,
+    },
+
+    // ======================================
+    // PAYMENT DETAILS
+    // ======================================
 
     paymentStatus: {
       type: String,
@@ -137,12 +332,24 @@ const bookingSchema = new mongoose.Schema(
       default: "",
     },
 
+    // ======================================
+    // BOOKING STATUS
+    // ======================================
+
     status: {
       type: String,
       enum: ["confirmed", "cancelled"],
-      default: "pending",
+
+      // Fixed: pending was not in enum
+
+      default: "confirmed",
+
       index: true,
     },
+
+    // ======================================
+    // CANCELLATION
+    // ======================================
 
     cancelledAt: {
       type: Date,
@@ -159,14 +366,72 @@ const bookingSchema = new mongoose.Schema(
   },
 );
 
+// ==========================================
+// BOOKING VALIDATION
+// ==========================================
+
+bookingSchema.pre("validate", function () {
+  // Coach details required when coach selected
+
+  if (this.coachId && !this.coachDetails) {
+    this.invalidate(
+      "coachDetails",
+      "Coach details are required for coach booking",
+    );
+  }
+
+  // Without coach booking
+
+  if (!this.coachId) {
+    this.coachDetails = null;
+
+    if (this.price) {
+      if (this.price.coachAmount > 0 || this.price.coachGstAmount > 0) {
+        this.invalidate(
+          "price.coachAmount",
+          "Coach charges require a selected coach",
+        );
+      }
+    }
+  }
+});
+
+// ==========================================
+// INDEXES
+// ==========================================
+
+// Ground booking availability
+
 bookingSchema.index({
   complexId: 1,
   sportId: 1,
   bookingDate: 1,
   status: 1,
+});
+
+// Coach booking availability
+// Across all complexes and sports
+
+bookingSchema.index({
   coachId: 1,
   bookingDate: 1,
   status: 1,
+});
+
+// Customer booking history
+
+bookingSchema.index({
+  userId: 1,
+  bookingDate: -1,
+  startTime: -1,
+});
+
+// Admin and subadmin booking list
+
+bookingSchema.index({
+  complexId: 1,
+  bookingDate: -1,
+  startTime: -1,
 });
 
 module.exports = mongoose.model("Booking", bookingSchema);

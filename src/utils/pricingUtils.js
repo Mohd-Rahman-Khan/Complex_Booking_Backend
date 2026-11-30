@@ -1,7 +1,23 @@
 const { timeToMinutes, getDateDay } = require("./availabilityUtils");
 
+// ==========================================
+// ROUND AMOUNT
+// ==========================================
+
 const roundAmount = (amount) => {
   return Math.round((amount + Number.EPSILON) * 100) / 100;
+};
+
+// ==========================================
+// FORMAT TIME
+// ==========================================
+
+const formatTime = (minutes) => {
+  const hours = Math.floor(minutes / 60);
+
+  const mins = minutes % 60;
+
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
 };
 
 // ==========================================
@@ -23,6 +39,28 @@ const validateRate = (value, fieldName) => {
 };
 
 // ==========================================
+// VALIDATE DATE
+// ==========================================
+
+const validateBookingDate = (bookingDate) => {
+  if (
+    typeof bookingDate !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(bookingDate)
+  ) {
+    throw new Error("Invalid booking date");
+  }
+
+  const date = new Date(`${bookingDate}T00:00:00Z`);
+
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== bookingDate
+  ) {
+    throw new Error("Invalid booking date");
+  }
+};
+
+// ==========================================
 // CALCULATE DYNAMIC BOOKING PRICE
 // ==========================================
 
@@ -33,12 +71,20 @@ const calculateBookingPrice = ({
   end,
   gstPercentage = 18,
 }) => {
-  // Validate sport
+  // ======================================
+  // VALIDATE SPORT
+  // ======================================
+
   if (!sport) {
     throw new Error("Sport details are required");
   }
 
+  // Validate booking date
+
+  validateBookingDate(bookingDate);
+
   // Validate booking time
+
   if (
     !Number.isInteger(start) ||
     !Number.isInteger(end) ||
@@ -49,20 +95,23 @@ const calculateBookingPrice = ({
     throw new Error("Invalid booking time range");
   }
 
+  // Validate GST
+
   if (!Number.isFinite(gstPercentage) || gstPercentage < 0) {
     throw new Error("Invalid GST percentage");
   }
 
   // Get pricing from embedded sport
+
   const pricing = sport.pricing;
 
   if (!pricing) {
     throw new Error("Sport pricing is not configured");
   }
 
-  // ==========================================
+  // ======================================
   // 1. WEEKDAY AND WEEKEND PRICING
-  // ==========================================
+  // ======================================
 
   const weekendDays = Array.isArray(pricing.weekendDays)
     ? pricing.weekendDays
@@ -76,35 +125,43 @@ const calculateBookingPrice = ({
 
   const isWeekend = weekendDays.includes(day);
 
-  // Validate all configured rates
+  // Weekday normal rate
+
   const weekdayNormalRate = validateRate(
     pricing.weekdayPrice,
     "Weekday normal price",
   );
+
+  // Weekday peak rate
 
   const weekdayPeakRate = validateRate(
     pricing.weekdayPeakPrice,
     "Weekday peak price",
   );
 
+  // Weekend normal rate
+
   const weekendNormalRate = validateRate(
     pricing.weekendPrice,
     "Weekend normal price",
   );
+
+  // Weekend peak rate
 
   const weekendPeakRate = validateRate(
     pricing.weekendPeakPrice,
     "Weekend peak price",
   );
 
-  // ==========================================
+  // ======================================
   // 2. CONFIGURED PEAK HOURS
-  // ==========================================
+  // ======================================
 
   const peakHours = (
     Array.isArray(pricing.peakHours) ? pricing.peakHours : []
   ).map((item) => {
     const peakStart = timeToMinutes(item.startTime);
+
     const peakEnd = timeToMinutes(item.endTime);
 
     if (
@@ -125,56 +182,71 @@ const calculateBookingPrice = ({
     };
   });
 
-  // Check whether a particular minute is peak time
+  // ======================================
+  // CHECK PEAK MINUTE
+  // ======================================
+
   const isPeakMinute = (minute) => {
     return peakHours.some((peak) => {
       // Normal peak range
       // Example: 18:00 - 21:00
+
       if (peak.start < peak.end) {
         return minute >= peak.start && minute < peak.end;
       }
 
       // Overnight peak range
       // Example: 22:00 - 02:00
+
       return minute >= peak.start || minute < peak.end;
     });
   };
 
-  // ==========================================
+  // ======================================
   // 3. CALCULATE DYNAMIC PRICE
-  // ==========================================
-
-  let baseAmount = 0;
+  // ======================================
 
   const breakdown = [];
 
-  // Calculate minute-by-minute for accurate pricing
   for (let minute = start; minute < end; minute += 1) {
     const isPeak = isPeakMinute(minute);
 
     let hourlyRate;
+
     let label;
+
+    // Weekend peak
 
     if (isWeekend && isPeak) {
       hourlyRate = weekendPeakRate;
+
       label = "Weekend Peak";
-    } else if (isWeekend) {
+    }
+
+    // Weekend normal
+    else if (isWeekend) {
       hourlyRate = weekendNormalRate;
+
       label = "Weekend Normal";
-    } else if (isPeak) {
+    }
+
+    // Weekday peak
+    else if (isPeak) {
       hourlyRate = weekdayPeakRate;
+
       label = "Weekday Peak";
-    } else {
+    }
+
+    // Weekday normal
+    else {
       hourlyRate = weekdayNormalRate;
+
       label = "Weekday Normal";
     }
 
-    // Price for one minute
-    const minuteAmount = hourlyRate / 60;
+    // Group consecutive minutes
+    // having the same hourly rate.
 
-    baseAmount += minuteAmount;
-
-    // Group consecutive minutes having the same rate
     const last = breakdown[breakdown.length - 1];
 
     if (
@@ -184,30 +256,30 @@ const calculateBookingPrice = ({
       last.endMinutes === minute
     ) {
       last.endMinutes = minute + 1;
+
       last.durationMinutes += 1;
     } else {
       breakdown.push({
         label,
+
         startMinutes: minute,
+
         endMinutes: minute + 1,
+
         durationMinutes: 1,
+
         hourlyRate,
+
         isPeak,
+
         isWeekend,
       });
     }
   }
 
-  // ==========================================
+  // ======================================
   // 4. FORMAT PRICE BREAKDOWN
-  // ==========================================
-
-  const formatTime = (minutes) => {
-    const hours = Math.floor(minutes / 60);
-    const mins = minutes % 60;
-
-    return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
-  };
+  // ======================================
 
   const priceBreakdown = breakdown.map((item) => ({
     ...item,
@@ -219,33 +291,47 @@ const calculateBookingPrice = ({
     amount: roundAmount((item.hourlyRate * item.durationMinutes) / 60),
   }));
 
-  // ==========================================
-  // 5. FINAL AMOUNT CALCULATION
-  // ==========================================
+  // ======================================
+  // 5. FINAL GROUND AMOUNT
+  // ======================================
 
-  baseAmount = roundAmount(
+  const baseAmount = roundAmount(
     priceBreakdown.reduce((sum, item) => sum + item.amount, 0),
   );
 
   // Coupon functionality can be added later
+
   const discountAmount = 0;
+
+  // Taxable ground amount
 
   const taxableAmount = roundAmount(Math.max(0, baseAmount - discountAmount));
 
+  // Ground GST
+
   const gstAmount = roundAmount((taxableAmount * gstPercentage) / 100);
+
+  // Ground total including GST
 
   const totalAmount = roundAmount(taxableAmount + gstAmount);
 
-  // ==========================================
+  // ======================================
   // 6. RETURN FINAL PRICE
-  // ==========================================
+  // ======================================
 
   return {
+    // Existing fields
+
     baseAmount,
+
     discountAmount,
+
     taxableAmount,
+
     gstPercentage,
+
     gstAmount,
+
     totalAmount,
 
     durationMinutes: end - start,
@@ -253,6 +339,14 @@ const calculateBookingPrice = ({
     isWeekend,
 
     breakdown: priceBreakdown,
+
+    // Coach module compatible fields
+
+    groundAmount: totalAmount,
+
+    coachAmount: 0,
+
+    coachGstAmount: 0,
   };
 };
 

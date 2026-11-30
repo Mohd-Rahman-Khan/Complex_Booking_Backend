@@ -2,26 +2,46 @@ const express = require("express");
 
 const router = express.Router();
 
-const authMiddleware = require("../middleware/authMiddleware");
-
 const bookingController = require("../controllers/bookingController");
 
-// Authentication required
+const authMiddleware = require("../middleware/authMiddleware");
+
+// ==========================================
+// AUTHENTICATION
+// ==========================================
+
 router.use(authMiddleware);
 
-// Get customer bookings
+// ==========================================
+// CUSTOMER BOOKINGS
+// ==========================================
+
 router.get("/my-bookings", bookingController.getMyBookings);
 
-// Get all admin complex bookings
+// ==========================================
+// ADMIN BOOKINGS
+// ==========================================
+
 router.get("/admin/bookings", bookingController.getAdminBookings);
 
-// Calculate booking price
+// ==========================================
+// PRICE PREVIEW
+// Ground + Optional Coach
+// ==========================================
+
 router.post("/price-preview", bookingController.pricePreview);
 
-// Create confirmed booking
+// ==========================================
+// CREATE BOOKING
+// Ground + Optional Coach
+// ==========================================
+
 router.post("/", bookingController.createBooking);
 
-// Cancel booking
+// ==========================================
+// CANCEL BOOKING
+// ==========================================
+
 router.patch("/:bookingId/cancel", bookingController.cancelBooking);
 
 module.exports = router;
