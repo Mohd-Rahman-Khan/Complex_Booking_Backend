@@ -1008,6 +1008,15 @@ const formatBooking = (booking, complexMap) => {
     coachAmount: getAmount(
       booking.price?.coachAmount ?? booking.coachDetails?.amount,
     ),
+    // Duration discount information
+
+    discountPercentage: getAmount(booking.price?.discountPercentage),
+
+    discountAmount: getAmount(booking.price?.discountAmount),
+
+    appliedDiscountSlab: booking.price?.appliedDiscountSlab || null,
+
+    hasDurationDiscount: getAmount(booking.price?.discountAmount) > 0,
 
     totalAmount: getAmount(booking.price?.totalAmount),
   };
@@ -1234,6 +1243,20 @@ exports.getAdminBookings = async (req, res) => {
         0,
       ),
     );
+    // ==========================================
+    // DURATION DISCOUNT STATISTICS
+    // ==========================================
+
+    const discountedBookings = confirmed.filter(
+      (item) => getAmount(item.price?.discountAmount) > 0,
+    );
+
+    const totalDiscountAmount = roundAmount(
+      confirmed.reduce(
+        (total, item) => total + getAmount(item.price?.discountAmount),
+        0,
+      ),
+    );
 
     return res.status(200).json({
       success: true,
@@ -1275,6 +1298,9 @@ exports.getAdminBookings = async (req, res) => {
         },
 
         bookings: formattedBookings,
+        bookingsWithDiscount: discountedBookings.length,
+
+        totalDiscountAmount,
       },
     });
   } catch (error) {

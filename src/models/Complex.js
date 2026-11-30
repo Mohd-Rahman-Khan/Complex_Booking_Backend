@@ -1,4 +1,8 @@
 const mongoose = require("mongoose");
+const {
+  getDefaultDurationDiscount,
+  validateDurationDiscount,
+} = require("../utils/durationDiscountUtils");
 
 // ==========================================
 // UNAVAILABLE DATE RANGE SCHEMA
@@ -95,6 +99,74 @@ const peakHourSchema = new mongoose.Schema(
     _id: false,
   },
 );
+
+// ==========================================
+// DURATION DISCOUNT SLAB SCHEMA
+// ==========================================
+
+const durationDiscountSlabSchema = new mongoose.Schema(
+  {
+    minDurationMinutes: {
+      type: Number,
+      required: true,
+      min: 135,
+      max: 1440,
+
+      validate: {
+        validator: (value) => Number.isInteger(value) && value % 15 === 0,
+
+        message: "Discount duration must be in 15-minute increments",
+      },
+    },
+
+    discountPercentage: {
+      type: Number,
+      required: true,
+      min: 0,
+      max: 20,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
+// ==========================================
+// DURATION DISCOUNT CONFIGURATION
+// ==========================================
+
+const durationDiscountSchema = new mongoose.Schema(
+  {
+    enabled: {
+      type: Boolean,
+      default: false,
+    },
+
+    maxDiscountPercentage: {
+      type: Number,
+      default: 20,
+      min: 0,
+      max: 20,
+    },
+
+    slabs: {
+      type: [durationDiscountSlabSchema],
+
+      default: () => getDefaultDurationDiscount().slabs,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
+durationDiscountSchema.pre("validate", function () {
+  try {
+    validateDurationDiscount(this);
+  } catch (error) {
+    this.invalidate("slabs", error.message);
+  }
+});
 
 // ==========================================
 // SPORT SCHEMA
@@ -201,6 +273,16 @@ const sportSchema = new mongoose.Schema(
       peakHours: {
         type: [peakHourSchema],
         default: [],
+      },
+
+      // ======================================
+      // DURATION BASED DISCOUNT
+      // ======================================
+
+      durationDiscount: {
+        type: durationDiscountSchema,
+
+        default: () => getDefaultDurationDiscount(),
       },
     },
 

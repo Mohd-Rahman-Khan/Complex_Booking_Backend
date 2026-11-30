@@ -98,12 +98,41 @@ const priceBreakdownSchema = new mongoose.Schema(
 );
 
 // ==========================================
+// APPLIED DISCOUNT SNAPSHOT
+// ==========================================
+
+const appliedDiscountSlabSchema = new mongoose.Schema(
+  {
+    minDurationMinutes: {
+      type: Number,
+      required: true,
+      min: 135,
+      max: 1440,
+    },
+
+    discountPercentage: {
+      type: Number,
+      required: true,
+      min: 0,
+      max: 20,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
+// ==========================================
+// BOOKING PRICE SCHEMA
+// ==========================================
+
+// ==========================================
 // BOOKING PRICE SCHEMA
 // ==========================================
 
 const bookingPriceSchema = new mongoose.Schema(
   {
-    // Ground base amount before GST
+    // Ground base amount before discount and GST
 
     baseAmount: {
       type: Number,
@@ -112,7 +141,6 @@ const bookingPriceSchema = new mongoose.Schema(
     },
 
     // Ground final amount including GST
-    // No default for backward compatibility
 
     groundAmount: {
       type: Number,
@@ -127,7 +155,16 @@ const bookingPriceSchema = new mongoose.Schema(
       min: 0,
     },
 
-    // Discount on ground booking
+    // ======================================
+    // DURATION DISCOUNT
+    // ======================================
+
+    discountPercentage: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 20,
+    },
 
     discountAmount: {
       type: Number,
@@ -135,14 +172,19 @@ const bookingPriceSchema = new mongoose.Schema(
       min: 0,
     },
 
-    // Ground taxable amount
+    appliedDiscountSlab: {
+      type: appliedDiscountSlabSchema,
+      default: null,
+    },
+
+    // Ground taxable amount after discount
 
     taxableAmount: {
       type: Number,
       min: 0,
     },
 
-    // Ground GST percentage
+    // GST percentage
 
     gstPercentage: {
       type: Number,
@@ -183,8 +225,6 @@ const bookingPriceSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
-
-    // Dynamic ground pricing breakdown
 
     breakdown: {
       type: [priceBreakdownSchema],

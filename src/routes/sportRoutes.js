@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const authMiddleware = require("../middleware/authMiddleware");
+
 const allowRoles = require("../middleware/roleMiddleware");
 
 const {
@@ -15,12 +16,19 @@ const {
   updateBookingWindow,
   updateSportPricing,
   updateSportStatus,
+  updateDurationDiscount,
 } = require("../controllers/sportController");
 
-// Public: active sports of a complex
+// ==========================================
+// PUBLIC ROUTES
+// ==========================================
+
 router.get("/complex/:complexId", getSportsByComplex);
 
-// Protected: admin's assigned sports
+// ==========================================
+// ADMIN SPORTS
+// ==========================================
+
 router.get(
   "/my",
   authMiddleware,
@@ -28,7 +36,10 @@ router.get(
   getMySports,
 );
 
-// Protected: sport details
+// ==========================================
+// SPORT DETAILS
+// ==========================================
+
 router.get(
   "/:sportId",
   authMiddleware,
@@ -36,10 +47,16 @@ router.get(
   getSportById,
 );
 
-// Only Complex Admin can create a sport
+// ==========================================
+// CREATE SPORT
+// ==========================================
+
 router.post("/", authMiddleware, allowRoles("complex_admin"), createSport);
 
-// Complex Admin and assigned Sport Admin can update sport
+// ==========================================
+// UPDATE SPORT
+// ==========================================
+
 router.put(
   "/:sportId",
   authMiddleware,
@@ -47,7 +64,10 @@ router.put(
   updateSport,
 );
 
-// Only Complex Admin can assign primary subadmin
+// ==========================================
+// ASSIGN SUBADMIN
+// ==========================================
+
 router.patch(
   "/:sportId/subadmin",
   authMiddleware,
@@ -55,13 +75,20 @@ router.patch(
   assignPrimarySubAdmin,
 );
 
-// Both admins can update booking window and pricing
+// ==========================================
+// UPDATE BOOKING WINDOW
+// ==========================================
+
 router.patch(
   "/:sportId/booking-window",
   authMiddleware,
   allowRoles("complex_admin", "sport_admin"),
   updateBookingWindow,
 );
+
+// ==========================================
+// UPDATE HOURLY PRICING
+// ==========================================
 
 router.patch(
   "/:sportId/pricing",
@@ -70,7 +97,21 @@ router.patch(
   updateSportPricing,
 );
 
-// Only Complex Admin can activate/deactivate
+// ==========================================
+// UPDATE DURATION DISCOUNT
+// ==========================================
+
+router.patch(
+  "/:sportId/duration-discount",
+  authMiddleware,
+  allowRoles("complex_admin"),
+  updateDurationDiscount,
+);
+
+// ==========================================
+// UPDATE SPORT STATUS
+// ==========================================
+
 router.patch(
   "/:sportId/status",
   authMiddleware,

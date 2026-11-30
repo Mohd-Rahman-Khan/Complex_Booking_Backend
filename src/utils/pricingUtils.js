@@ -1,5 +1,7 @@
 const { timeToMinutes, getDateDay } = require("./availabilityUtils");
 
+const { calculateDurationDiscount } = require("./durationDiscountUtils");
+
 // ==========================================
 // ROUND AMOUNT
 // ==========================================
@@ -79,11 +81,11 @@ const calculateBookingPrice = ({
     throw new Error("Sport details are required");
   }
 
-  // Validate booking date
-
   validateBookingDate(bookingDate);
 
-  // Validate booking time
+  // ======================================
+  // VALIDATE BOOKING TIME
+  // ======================================
 
   if (
     !Number.isInteger(start) ||
@@ -95,13 +97,23 @@ const calculateBookingPrice = ({
     throw new Error("Invalid booking time range");
   }
 
-  // Validate GST
+  const durationMinutes = end - start;
+
+  if (
+    durationMinutes < 15 ||
+    durationMinutes > 1440 ||
+    durationMinutes % 15 !== 0
+  ) {
+    throw new Error("Invalid booking duration");
+  }
+
+  // ======================================
+  // VALIDATE GST
+  // ======================================
 
   if (!Number.isFinite(gstPercentage) || gstPercentage < 0) {
     throw new Error("Invalid GST percentage");
   }
-
-  // Get pricing from embedded sport
 
   const pricing = sport.pricing;
 
@@ -125,28 +137,20 @@ const calculateBookingPrice = ({
 
   const isWeekend = weekendDays.includes(day);
 
-  // Weekday normal rate
-
   const weekdayNormalRate = validateRate(
     pricing.weekdayPrice,
     "Weekday normal price",
   );
-
-  // Weekday peak rate
 
   const weekdayPeakRate = validateRate(
     pricing.weekdayPeakPrice,
     "Weekday peak price",
   );
 
-  // Weekend normal rate
-
   const weekendNormalRate = validateRate(
     pricing.weekendPrice,
     "Weekend normal price",
   );
-
-  // Weekend peak rate
 
   const weekendPeakRate = validateRate(
     pricing.weekendPeakPrice,
@@ -189,14 +193,12 @@ const calculateBookingPrice = ({
   const isPeakMinute = (minute) => {
     return peakHours.some((peak) => {
       // Normal peak range
-      // Example: 18:00 - 21:00
 
       if (peak.start < peak.end) {
         return minute >= peak.start && minute < peak.end;
       }
 
       // Overnight peak range
-      // Example: 22:00 - 02:00
 
       return minute >= peak.start || minute < peak.end;
     });
@@ -215,37 +217,23 @@ const calculateBookingPrice = ({
 
     let label;
 
-    // Weekend peak
-
     if (isWeekend && isPeak) {
       hourlyRate = weekendPeakRate;
 
       label = "Weekend Peak";
-    }
-
-    // Weekend normal
-    else if (isWeekend) {
+    } else if (isWeekend) {
       hourlyRate = weekendNormalRate;
 
       label = "Weekend Normal";
-    }
-
-    // Weekday peak
-    else if (isPeak) {
+    } else if (isPeak) {
       hourlyRate = weekdayPeakRate;
 
       label = "Weekday Peak";
-    }
-
-    // Weekday normal
-    else {
+    } else {
       hourlyRate = weekdayNormalRate;
 
       label = "Weekday Normal";
     }
-
-    // Group consecutive minutes
-    // having the same hourly rate.
 
     const last = breakdown[breakdown.length - 1];
 
@@ -292,51 +280,87 @@ const calculateBookingPrice = ({
   }));
 
   // ======================================
-  // 5. FINAL GROUND AMOUNT
+  // 5. CALCULATE BASE AMOUNT
   // ======================================
 
   const baseAmount = roundAmount(
     priceBreakdown.reduce((sum, item) => sum + item.amount, 0),
   );
 
-  // Coupon functionality can be added later
+  // ======================================
+  // 6. APPLY DURATION DISCOUNT
+  // ======================================
 
-  const discountAmount = 0;
+  const {
+    discountPercentage,
 
-  // Taxable ground amount
+    discountAmount,
 
-  const taxableAmount = roundAmount(Math.max(0, baseAmount - discountAmount));
+    discountedAmount,
 
-  // Ground GST
+    appliedDiscountSlab,
+  } = calculateDurationDiscount({
+    baseAmount,
+
+    durationMinutes,
+
+    pricing,
+  });
+
+  // ======================================
+  // 7. CALCULATE TAXABLE AMOUNT
+  // ======================================
+
+  const taxableAmount = roundAmount(discountedAmount);
+
+  // ======================================
+  // 8. CALCULATE GST AFTER DISCOUNT
+  // ======================================
 
   const gstAmount = roundAmount((taxableAmount * gstPercentage) / 100);
 
-  // Ground total including GST
+  // ======================================
+  // 9. FINAL GROUND AMOUNT
+  // ======================================
 
   const totalAmount = roundAmount(taxableAmount + gstAmount);
 
   // ======================================
-  // 6. RETURN FINAL PRICE
+  // 10. RETURN FINAL PRICE
   // ======================================
 
   return {
-    // Existing fields
+    // Original ground charges
 
     baseAmount,
 
+    // Duration discount information
+
+    discountPercentage,
+
     discountAmount,
 
+    appliedDiscountSlab,
+
+    // Ground amount after discount
+
     taxableAmount,
+
+    // GST details
 
     gstPercentage,
 
     gstAmount,
 
+    // Final payable amount
+
     totalAmount,
 
-    durationMinutes: end - start,
+    durationMinutes,
 
     isWeekend,
+
+    // Original dynamic price breakdown
 
     breakdown: priceBreakdown,
 

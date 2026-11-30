@@ -261,6 +261,7 @@ exports.getAvailability = async (req, res) => {
         openingTime: complex.openingTime,
         closingTime: complex.closingTime,
         isBookable: true,
+        durationDiscount: sport.pricing?.durationDiscount || null,
         totalAvailable: availableSlots.length,
         totalBooked: bookedSlots.length,
         availableSlots,

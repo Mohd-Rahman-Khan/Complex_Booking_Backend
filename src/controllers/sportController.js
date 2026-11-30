@@ -2,6 +2,10 @@ const mongoose = require("mongoose");
 
 const Complex = require("../models/Complex");
 const User = require("../models/User");
+const {
+  getDefaultDurationDiscount,
+  validateDurationDiscount,
+} = require("../utils/durationDiscountUtils");
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -108,11 +112,18 @@ exports.createSport = async (req, res) => {
       slots: [],
       pricing: {
         weekdayPrice: 0,
+
         weekdayPeakPrice: 0,
+
         weekendPrice: 0,
+
         weekendPeakPrice: 0,
+
         weekendDays: [0, 6],
+
         peakHours: [],
+
+        durationDiscount: getDefaultDurationDiscount(),
       },
       isActive: true,
     });
@@ -658,6 +669,164 @@ exports.updateSportStatus = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Unable to update sport status",
+    });
+  }
+};
+
+// ==========================================
+// 10. UPDATE DURATION DISCOUNT
+// PATCH /api/sports/:sportId/duration-discount
+// ==========================================
+
+exports.updateDurationDiscount = async (req, res) => {
+  try {
+    const { sportId } = req.params;
+
+    // ======================================
+    // VALIDATE SPORT ID
+    // ======================================
+
+    if (!isValidId(sportId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid sport ID",
+      });
+    }
+
+    // ======================================
+    // VALIDATE ADMIN
+    // ======================================
+
+    if (!req.user?.userId || req.user.role !== "complex_admin") {
+      return res.status(403).json({
+        success: false,
+        message: "Only Complex Admin can manage duration discounts",
+      });
+    }
+
+    const admin = await User.findOne({
+      _id: req.user.userId,
+      role: "complex_admin",
+      isActive: true,
+    }).lean();
+
+    if (!admin) {
+      return res.status(403).json({
+        success: false,
+        message: "Active Complex Admin access required",
+      });
+    }
+
+    // ======================================
+    // FIND MANAGEABLE SPORT
+    // ======================================
+
+    const result = await getManageableSport(sportId, req.user);
+
+    if (!result) {
+      return res.status(404).json({
+        success: false,
+        message: "Sport not found or access denied",
+      });
+    }
+
+    const { complex, sport } = result;
+
+    // ======================================
+    // VALIDATE REQUEST BODY
+    // ======================================
+
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request body",
+      });
+    }
+
+    // Existing discount configuration
+
+    const currentConfig = sport.pricing?.durationDiscount
+      ? sport.pricing.durationDiscount.toObject()
+      : getDefaultDurationDiscount();
+
+    const { enabled, maxDiscountPercentage, slabs } = req.body;
+
+    // Support partial updates.
+    // Admin can enable/disable without
+    // sending all slabs again.
+
+    const nextConfig = {
+      enabled: enabled !== undefined ? enabled : currentConfig.enabled,
+
+      maxDiscountPercentage:
+        maxDiscountPercentage !== undefined
+          ? maxDiscountPercentage
+          : currentConfig.maxDiscountPercentage,
+
+      slabs: slabs !== undefined ? slabs : currentConfig.slabs,
+    };
+
+    // ======================================
+    // VALIDATE DISCOUNT CONFIGURATION
+    // ======================================
+
+    let validatedConfig;
+
+    try {
+      validatedConfig = validateDurationDiscount(nextConfig);
+    } catch (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError.message,
+      });
+    }
+
+    // ======================================
+    // UPDATE ONLY DURATION DISCOUNT
+    // ======================================
+
+    sport.pricing.durationDiscount = validatedConfig;
+
+    await complex.save();
+
+    // ======================================
+    // SUCCESS RESPONSE
+    // ======================================
+
+    return res.status(200).json({
+      success: true,
+
+      message: validatedConfig.enabled
+        ? "Duration discount updated successfully"
+        : "Duration discount disabled successfully",
+
+      data: {
+        complexId: complex._id,
+
+        sportId: sport._id,
+
+        sportName: sport.name,
+
+        durationDiscount: sport.pricing.durationDiscount,
+
+        pricing: sport.pricing,
+
+        sport,
+      },
+    });
+  } catch (error) {
+    console.error("Update Duration Discount Error:", error);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update duration discount",
     });
   }
 };
