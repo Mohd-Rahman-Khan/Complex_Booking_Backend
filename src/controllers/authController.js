@@ -11,7 +11,14 @@ const OTP_EXPIRY_MINUTES = Number(process.env.OTP_EXPIRES_MINUTES || 5);
 const MAX_OTP_ATTEMPTS = 5;
 const BLOCK_MINUTES = 15;
 
-const ALLOWED_ROLES = ["customer", "complex_admin", "sport_admin", "coach"];
+const ALLOWED_ROLES = [
+  "customer",
+  "complex_admin",
+  "agency_admin",
+  "sport_admin",
+  "coach",
+  "super_admin",
+];
 
 // ==========================================
 // HELPERS

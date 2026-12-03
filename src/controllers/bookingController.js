@@ -597,7 +597,9 @@ exports.createBooking = async (req, res) => {
 
     // Prepare booking document
 
+    const agencySnapshot = await require("../utils/agencyRevenueService").buildAgencyBookingSnapshot({complex:context.complex,price});
     const booking = new Booking({
+      ...agencySnapshot,
       _id: bookingId,
 
       bookingNumber,
@@ -713,7 +715,7 @@ exports.createBooking = async (req, res) => {
       message: "Booking confirmed successfully",
 
       data: {
-        booking: createdBooking,
+        booking: publicBooking(createdBooking),
       },
     });
   } catch (error) {
@@ -739,7 +741,7 @@ exports.createBooking = async (req, res) => {
             message: "Booking confirmed successfully",
 
             data: {
-              booking: existingBooking,
+              booking: publicBooking(existingBooking),
             },
           });
         }
@@ -790,7 +792,8 @@ exports.createBooking = async (req, res) => {
 
 exports.cancelBooking = async (req, res) => {
   try {
-    const customer = await getActiveCustomer(req);
+    const manager = ["agency_admin","complex_admin"].includes(req.user?.role);
+    const customer = manager ? null : await getActiveCustomer(req);
 
     const { bookingId } = req.params;
 
@@ -808,11 +811,10 @@ exports.cancelBooking = async (req, res) => {
     // FIND CUSTOMER BOOKING
     // ======================================
 
-    const booking = await Booking.findOne({
-      _id: bookingId,
-
-      userId: customer._id,
-    });
+    const booking = await Booking.findOne({_id:bookingId,...(manager?{}:{userId:customer._id})});
+    if(manager && booking) await require("../utils/agencyPermissionService").requireComplexAccess({user:req.user,complexId:String(booking.complexId),permissions:["manageCancellation"]});
+    const scope = manager ? {complexId:booking?.complexId} : {userId:customer._id};
+    if(manager && booking?.paymentStatus === "paid") return res.status(409).json({success:false,message:"Paid booking requires refund workflow"});
 
     if (!booking) {
       return res.status(404).json({
@@ -869,13 +871,13 @@ exports.cancelBooking = async (req, res) => {
       const cancellationReason =
         typeof req.body?.reason === "string" && req.body.reason.trim()
           ? req.body.reason.trim()
-          : "Cancelled by customer";
+          : (manager ? "Cancelled by management" : "Cancelled by customer");
 
       cancelledBooking = await Booking.findOneAndUpdate(
         {
           _id: bookingId,
 
-          userId: customer._id,
+          ...scope,
 
           status: "confirmed",
         },
@@ -898,7 +900,7 @@ exports.cancelBooking = async (req, res) => {
       if (!cancelledBooking) {
         cancelledBooking = await Booking.findOne({
           _id: bookingId,
-          userId: customer._id,
+          ...scope,
           status: "cancelled",
         });
 
@@ -942,11 +944,12 @@ exports.cancelBooking = async (req, res) => {
           "Booking cancelled but slot release is incomplete. Retry cancellation.",
 
         data: {
-          booking: cancelledBooking,
+          booking: publicBooking(cancelledBooking),
         },
       });
     }
 
+    if(manager) await require("../utils/auditLogService")(req,"booking.cancel","Booking",{complexId:booking.complexId,resourceId:String(booking._id)});
     console.log("Booking cancelled:", cancelledBooking.bookingNumber);
 
     // ======================================
@@ -959,7 +962,7 @@ exports.cancelBooking = async (req, res) => {
       message: "Booking cancelled successfully",
 
       data: {
-        booking: cancelledBooking,
+        booking: publicBooking(cancelledBooking),
       },
     });
   } catch (error) {
@@ -973,6 +976,12 @@ exports.cancelBooking = async (req, res) => {
 // FORMAT BOOKING RESPONSE
 // ==========================================
 
+const publicBooking = booking => {
+  const obj = booking.toObject ? booking.toObject() : {...booking};
+  delete obj.agencyDetails;
+  delete obj.agencySettlementStatus;
+  return obj;
+};
 const formatBooking = (booking, complexMap) => {
   const complex = complexMap.get(String(booking.complexId));
 
@@ -1072,7 +1081,7 @@ exports.getMyBookings = async (req, res) => {
     // Format booking response
 
     const formattedBookings = bookings.map((booking) =>
-      formatBooking(booking, complexMap),
+      formatBooking(publicBooking(booking), complexMap),
     );
 
     return res.status(200).json({
@@ -1116,7 +1125,7 @@ exports.getAdminBookings = async (req, res) => {
 
     const admin = await User.findOne({
       _id: adminId,
-      role: "complex_admin",
+      role: {$in:["complex_admin","agency_admin"]},
       isActive: true,
     }).lean();
 
@@ -1131,9 +1140,7 @@ exports.getAdminBookings = async (req, res) => {
     // GET ALL COMPLEXES OWNED BY ADMIN
     // ======================================
 
-    const complexes = await Complex.find({
-      adminId: admin._id,
-    }).lean();
+    const complexes = admin.role === "agency_admin" ? await require("../utils/agencyPermissionService").getAccessibleComplexes(req.user,["manageBookings","viewRevenue"]) : await Complex.find({adminId:admin._id}).lean();
 
     const complexIds = complexes.map((item) => item._id);
 
@@ -1163,7 +1170,7 @@ exports.getAdminBookings = async (req, res) => {
     // Format booking response
 
     const formattedBookings = bookings.map((booking) => ({
-      ...formatBooking(booking, complexMap),
+      ...formatBooking(admin.role === "agency_admin" && !complexes.some(c=>String(c._id)===String(booking.complexId)&&String(c.assignmentId)===String(booking.agencyDetails?.assignmentId)) ? publicBooking(booking) : booking, complexMap),
 
       customerName: booking.userId?.name || "Customer",
 

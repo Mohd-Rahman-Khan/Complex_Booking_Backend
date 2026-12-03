@@ -19,7 +19,7 @@ const isValidBookingWindow = (days) =>
   Number.isInteger(days) && days >= 1 && days <= 365;
 
 // Find complex and embedded sport for logged-in admin.
-const getManageableSport = async (sportId, user) => {
+const getManageableSport = async (sportId, user, access) => {
   if (!isValidId(sportId)) return null;
 
   let query = {
@@ -28,6 +28,11 @@ const getManageableSport = async (sportId, user) => {
 
   if (user.role === "complex_admin") {
     query.adminId = user.userId;
+  } else if (user.role === "agency_admin" && access && String(access.sportId) === String(sportId)) {
+    query._id = access.complexId;
+    query.adminId = access.ownerId;
+    query.activeAgencyAssignmentId = access.assignmentId;
+    query.isActive = true;
   } else if (user.role === "sport_admin") {
     query.sports = {
       $elemMatch: {
@@ -81,7 +86,8 @@ exports.createSport = async (req, res) => {
 
     const complex = await Complex.findOne({
       _id: complexId,
-      adminId: req.user.userId,
+      adminId: req.agencyAccess?.ownerId || req.user.userId,
+      ...(req.agencyAccess ? {activeAgencyAssignmentId: req.agencyAccess.assignmentId} : {}),
       isActive: true,
     });
 
@@ -202,6 +208,9 @@ exports.getMySports = async (req, res) => {
       complexes = await Complex.find({
         adminId: req.user.userId,
       }).populate("sports.primarySubAdminId", "name phone");
+    } else if (req.user.role === "agency_admin") {
+      const allowed = await require("../utils/agencyPermissionService").getAccessibleComplexes(req.user, ["manageSports"]);
+      complexes = await Complex.find({_id: {$in: allowed.map(c => c._id)}}).populate("sports.primarySubAdminId", "name phone");
     } else if (req.user.role === "sport_admin") {
       complexes = await Complex.find({
         "sports.primarySubAdminId": req.user.userId,
@@ -217,7 +226,7 @@ exports.getMySports = async (req, res) => {
 
     for (const complex of complexes) {
       const assignedSports = complex.sports.filter((sport) => {
-        if (req.user.role === "complex_admin") return true;
+        if (["complex_admin", "agency_admin"].includes(req.user.role)) return true;
 
         return (
           String(sport.primarySubAdminId?._id || sport.primarySubAdminId) ===
@@ -273,11 +282,11 @@ exports.getSportById = async (req, res) => {
     let result = null;
 
     if (req.user) {
-      result = await getManageableSport(sportId, req.user);
+      result = await getManageableSport(sportId, req.user, req.agencyAccess);
     }
 
     // Public active sport fallback
-    if (!result) {
+    if (!result && req.user?.role !== "agency_admin") {
       const complex = await Complex.findOne({
         "sports._id": sportId,
         isActive: true,
@@ -327,7 +336,7 @@ exports.getSportById = async (req, res) => {
 // 5. Update sport details, slots and pricing
 exports.updateSport = async (req, res) => {
   try {
-    const result = await getManageableSport(req.params.sportId, req.user);
+    const result = await getManageableSport(req.params.sportId, req.user, req.agencyAccess);
 
     if (!result) {
       return res.status(404).json({
@@ -505,14 +514,14 @@ exports.assignPrimarySubAdmin = async (req, res) => {
       });
     }
 
-    if (req.user.role !== "complex_admin") {
+    if (!["complex_admin", "agency_admin"].includes(req.user.role)) {
       return res.status(403).json({
         success: false,
         message: "Only Complex Admin can assign Sport Admin",
       });
     }
 
-    const result = await getManageableSport(req.params.sportId, req.user);
+    const result = await getManageableSport(req.params.sportId, req.user, req.agencyAccess);
 
     if (!result) {
       return res.status(404).json({
@@ -525,7 +534,7 @@ exports.assignPrimarySubAdmin = async (req, res) => {
 
     const subAdmin = await User.findOne({
       _id: subAdminId,
-      complexId: complex._id,
+      createdBy: complex.adminId,
       role: "sport_admin",
       isActive: true,
     });
@@ -576,7 +585,7 @@ exports.updateBookingWindow = async (req, res) => {
       });
     }
 
-    const result = await getManageableSport(req.params.sportId, req.user);
+    const result = await getManageableSport(req.params.sportId, req.user, req.agencyAccess);
 
     if (!result) {
       return res.status(404).json({
@@ -638,14 +647,14 @@ exports.updateSportStatus = async (req, res) => {
       });
     }
 
-    if (req.user.role !== "complex_admin") {
+    if (!["complex_admin", "agency_admin"].includes(req.user.role)) {
       return res.status(403).json({
         success: false,
         message: "Only Complex Admin can change sport status",
       });
     }
 
-    const result = await getManageableSport(req.params.sportId, req.user);
+    const result = await getManageableSport(req.params.sportId, req.user, req.agencyAccess);
 
     if (!result) {
       return res.status(404).json({
@@ -697,7 +706,7 @@ exports.updateDurationDiscount = async (req, res) => {
     // VALIDATE ADMIN
     // ======================================
 
-    if (!req.user?.userId || req.user.role !== "complex_admin") {
+    if (!req.user?.userId || !["complex_admin", "agency_admin"].includes(req.user.role)) {
       return res.status(403).json({
         success: false,
         message: "Only Complex Admin can manage duration discounts",
@@ -706,7 +715,7 @@ exports.updateDurationDiscount = async (req, res) => {
 
     const admin = await User.findOne({
       _id: req.user.userId,
-      role: "complex_admin",
+      role: req.user.role,
       isActive: true,
     }).lean();
 
@@ -721,7 +730,7 @@ exports.updateDurationDiscount = async (req, res) => {
     // FIND MANAGEABLE SPORT
     // ======================================
 
-    const result = await getManageableSport(sportId, req.user);
+    const result = await getManageableSport(sportId, req.user, req.agencyAccess);
 
     if (!result) {
       return res.status(404).json({

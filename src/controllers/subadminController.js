@@ -12,6 +12,7 @@ const isValidId = (id) =>
   typeof id === "string" && mongoose.Types.ObjectId.isValid(id);
 
 const getAdmin = async (req) => {
+  if(req.user?.role === "agency_admin" && req.agencyAccess) return User.findOne({_id:req.agencyAccess.ownerId,role:"complex_admin",isActive:true});
   const userId = req.user?.userId;
 
   if (!userId) return null;
@@ -148,6 +149,7 @@ exports.createSubadmin = async (req, res) => {
 
       // Main admin ownership
       createdBy: admin._id,
+      createdByUserId: req.user.userId,
 
       // Subadmin can manage multiple complexes
       complexId: null,
@@ -187,6 +189,12 @@ exports.createSubadmin = async (req, res) => {
 
 exports.getSubadmins = async (req, res) => {
   try {
+    if(req.user.role === "agency_admin") {
+      const complexes = await require("../utils/agencyPermissionService").getAccessibleComplexes(req.user,["manageSubadmins"]);
+      const ids = complexes.flatMap(c=>c.sports.map(s=>s.primarySubAdminId).filter(Boolean));
+      const users = await User.find({role:"sport_admin",$or:[{_id:{$in:ids}},{createdByUserId:req.user.userId,createdBy:{$in:complexes.map(c=>c.adminId)}}]}).lean();
+      return res.json({success:true,count:users.length,data:{subadmins:users.map(u=>formatSubadmin(u,complexes))}});
+    }
     const admin = await getAdmin(req);
 
     if (!admin) {

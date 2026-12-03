@@ -1,0 +1,13 @@
+const router=require('express').Router();
+const rateLimit=require('express-rate-limit');
+const auth=require('../middleware/authMiddleware');
+const roles=require('../middleware/roleMiddleware');
+const c=require('../controllers/agencyController');
+router.post('/register',rateLimit({windowMs:15*60*1000,max:10}),c.register);
+router.use(auth);
+router.get('/my',roles('agency_admin'),c.my);
+router.get('/complexes',roles('agency_admin'),c.complexes);
+router.get('/dashboard',roles('agency_admin'),c.dashboard);
+router.get('/',roles('complex_admin','super_admin'),c.list);
+router.patch('/:id/verify',roles('super_admin'),c.verify);
+module.exports=router;

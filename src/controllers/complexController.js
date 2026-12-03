@@ -290,6 +290,7 @@ exports.getAllComplexes = async (req, res) => {
 
 exports.getMyComplexes = async (req, res) => {
   try {
+    if(req.user.role === "agency_admin") { const complexes = await require("../utils/agencyAccessService").assignedComplexes(req.user.userId); return res.json({success:true,count:complexes.length,data:{complexes}}); }
     const admin = await findActiveAdmin(req.user?.userId);
 
     if (!admin) {
@@ -380,7 +381,7 @@ exports.updateComplex = async (req, res) => {
   let saved = false;
 
   try {
-    const complex = await findOwnedComplex(req.params.id, req.user?.userId);
+    const complex = req.agencyAccess ? await Complex.findOne({_id:req.agencyAccess.complexId,adminId:req.agencyAccess.ownerId,activeAgencyAssignmentId:req.agencyAccess.assignmentId,isActive:true}) : await findOwnedComplex(req.params.id, req.user?.userId);
 
     if (!complex) {
       return res.status(404).json({
@@ -389,6 +390,7 @@ exports.updateComplex = async (req, res) => {
       });
     }
 
+    if(req.agencyAccess && req.body.ownerName !== undefined && req.body.ownerName !== complex.ownerName) return res.status(403).json({success:false,message:"Owner name cannot be changed by agency"});
     const oldImage = complex.image;
 
     const allowedFields = [
@@ -558,7 +560,7 @@ exports.addUnavailableDates = async (req, res) => {
       });
     }
 
-    const complex = await findOwnedComplex(req.params.id, req.user?.userId);
+    const complex = req.agencyAccess ? await Complex.findOne({_id:req.agencyAccess.complexId,adminId:req.agencyAccess.ownerId,activeAgencyAssignmentId:req.agencyAccess.assignmentId,isActive:true}) : await findOwnedComplex(req.params.id, req.user?.userId);
 
     if (!complex) {
       return res.status(404).json({
@@ -611,7 +613,7 @@ exports.addUnavailableDates = async (req, res) => {
 
 exports.removeUnavailableDates = async (req, res) => {
   try {
-    const complex = await findOwnedComplex(req.params.id, req.user?.userId);
+    const complex = req.agencyAccess ? await Complex.findOne({_id:req.agencyAccess.complexId,adminId:req.agencyAccess.ownerId,activeAgencyAssignmentId:req.agencyAccess.assignmentId,isActive:true}) : await findOwnedComplex(req.params.id, req.user?.userId);
 
     if (!complex) {
       return res.status(404).json({

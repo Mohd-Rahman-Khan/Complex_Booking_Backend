@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+const scoped = require("../middleware/agencyPermissionMiddleware")({permissions:["manageCoaches"],getId:req=>req.body?.complexId});
 
 const coachController = require("../controllers/coachController");
 
@@ -27,7 +28,7 @@ router.use(authMiddleware);
 // COMPLEX ADMIN APIs
 // ==========================================
 
-router.post("/", coachController.createCoach);
+router.post("/", scoped, coachController.createCoach);
 
 router.get("/my", coachController.getMyCoaches);
 
@@ -59,6 +60,6 @@ router.put("/:coachId", coachController.updateCoach);
 
 router.patch("/:coachId/status", coachController.updateCoachStatus);
 
-router.patch("/:coachId/assign-sport", coachController.assignCoach);
+router.patch("/:coachId/assign-sport", scoped, coachController.assignCoach);
 
 module.exports = router;

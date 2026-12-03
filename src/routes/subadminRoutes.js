@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+const scoped = require("../middleware/agencyPermissionMiddleware")({permissions:["manageSubadmins"],getId:req=>req.body?.complexId});
 
 const subadminController = require("../controllers/subadminController");
 
@@ -17,7 +18,7 @@ router.use(authMiddleware);
 // POST /api/subadmins
 // ==========================================
 
-router.post("/", subadminController.createSubadmin);
+router.post("/", scoped, subadminController.createSubadmin);
 
 // ==========================================
 // GET ALL SUBADMINS
@@ -51,7 +52,7 @@ router.get("/complex/:complexId", subadminController.getComplexSubadmins);
 // ASSIGN / REPLACE / UNASSIGN SPORT
 // ==========================================
 
-router.patch("/:subadminId/assign-sport", subadminController.assignSport);
+router.patch("/:subadminId/assign-sport", scoped, subadminController.assignSport);
 
 // ==========================================
 // ACTIVATE / DEACTIVATE SUBADMIN

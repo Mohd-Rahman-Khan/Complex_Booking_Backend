@@ -1,11 +1,14 @@
 const mongoose = require("mongoose");
+
 const {
   getDefaultDurationDiscount,
   validateDurationDiscount,
 } = require("../utils/durationDiscountUtils");
 
+const ObjectId = mongoose.Schema.Types.ObjectId;
+
 // ==========================================
-// UNAVAILABLE DATE RANGE SCHEMA
+// UNAVAILABLE DATE RANGE
 // ==========================================
 
 const unavailableRangeSchema = new mongoose.Schema(
@@ -25,9 +28,7 @@ const unavailableRangeSchema = new mongoose.Schema(
       default: "",
     },
   },
-  {
-    _id: true,
-  },
+  { _id: true },
 );
 
 // ==========================================
@@ -68,9 +69,7 @@ const slotSchema = new mongoose.Schema(
       default: true,
     },
   },
-  {
-    _id: true,
-  },
+  { _id: true },
 );
 
 // ==========================================
@@ -95,13 +94,11 @@ const peakHourSchema = new mongoose.Schema(
       min: 0,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 // ==========================================
-// DURATION DISCOUNT SLAB SCHEMA
+// DURATION DISCOUNT SLABS
 // ==========================================
 
 const durationDiscountSlabSchema = new mongoose.Schema(
@@ -126,14 +123,8 @@ const durationDiscountSlabSchema = new mongoose.Schema(
       max: 20,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
-
-// ==========================================
-// DURATION DISCOUNT CONFIGURATION
-// ==========================================
 
 const durationDiscountSchema = new mongoose.Schema(
   {
@@ -151,18 +142,15 @@ const durationDiscountSchema = new mongoose.Schema(
 
     slabs: {
       type: [durationDiscountSlabSchema],
-
       default: () => getDefaultDurationDiscount().slabs,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 durationDiscountSchema.pre("validate", function () {
   try {
-    validateDurationDiscount(this);
+    validateDurationDiscount(this.toObject());
   } catch (error) {
     this.invalidate("slabs", error.message);
   }
@@ -190,33 +178,21 @@ const sportSchema = new mongoose.Schema(
       default: "",
     },
 
-    // ======================================
-    // SPORT SUBADMIN
-    // ======================================
-
     primarySubAdminId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "User",
       default: null,
     },
 
-    // ======================================
-    // ASSIGNED COACHES
-    // ======================================
-
     coachIds: {
       type: [
         {
-          type: mongoose.Schema.Types.ObjectId,
+          type: ObjectId,
           ref: "Coach",
         },
       ],
       default: [],
     },
-
-    // ======================================
-    // BOOKING CONFIGURATION
-    // ======================================
 
     bookingWindowDays: {
       type: Number,
@@ -228,10 +204,6 @@ const sportSchema = new mongoose.Schema(
       type: [slotSchema],
       default: [],
     },
-
-    // ======================================
-    // DYNAMIC PRICING
-    // ======================================
 
     pricing: {
       weekdayPrice: {
@@ -275,13 +247,8 @@ const sportSchema = new mongoose.Schema(
         default: [],
       },
 
-      // ======================================
-      // DURATION BASED DISCOUNT
-      // ======================================
-
       durationDiscount: {
         type: durationDiscountSchema,
-
         default: () => getDefaultDurationDiscount(),
       },
     },
@@ -341,10 +308,6 @@ const complexSchema = new mongoose.Schema(
       default: "",
     },
 
-    // ======================================
-    // OPERATING HOURS
-    // ======================================
-
     openingTime: {
       type: String,
       default: "06:00",
@@ -360,28 +323,37 @@ const complexSchema = new mongoose.Schema(
       default: "",
     },
 
-    // ======================================
-    // COMPLEX OWNER
-    // ======================================
-
+    // ORIGINAL COMPLEX OWNER
     adminId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "User",
       required: true,
     },
 
     // ======================================
-    // EMBEDDED SPORTS
+    // AGENCY MANAGEMENT
+    // ======================================
+
+    managementType: {
+      type: String,
+      enum: ["self", "agency"],
+      default: "self",
+    },
+
+    activeAgencyAssignmentId: {
+      type: ObjectId,
+      ref: "AgencyAssignment",
+      default: null,
+    },
+
+    // ======================================
+    // EXISTING SPORTS
     // ======================================
 
     sports: {
       type: [sportSchema],
       default: [],
     },
-
-    // ======================================
-    // UNAVAILABLE DATES
-    // ======================================
 
     unavailableRanges: {
       type: [unavailableRangeSchema],
@@ -398,27 +370,37 @@ const complexSchema = new mongoose.Schema(
   },
 );
 
-// ==========================================
-// INDEXES
-// ==========================================
+complexSchema.pre("validate", function () {
+  if (this.managementType === "agency" && !this.activeAgencyAssignmentId) {
+    this.invalidate(
+      "activeAgencyAssignmentId",
+      "Agency assignment is required",
+    );
+  }
 
-// Fetch admin's complexes
+  if (this.managementType === "self" && this.activeAgencyAssignmentId) {
+    this.invalidate(
+      "activeAgencyAssignmentId",
+      "Self-managed complex cannot have an active agency assignment",
+    );
+  }
+});
 
 complexSchema.index({
   adminId: 1,
   isActive: 1,
 });
 
-// Fetch assigned subadmin sports
-
 complexSchema.index({
   "sports.primarySubAdminId": 1,
 });
 
-// Fetch assigned coach sports
-
 complexSchema.index({
   "sports.coachIds": 1,
+});
+
+complexSchema.index({
+  activeAgencyAssignmentId: 1,
 });
 
 module.exports = mongoose.model("Complex", complexSchema);

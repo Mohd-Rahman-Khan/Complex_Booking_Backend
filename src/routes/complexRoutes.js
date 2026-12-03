@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+const guard = permissions => require("../middleware/agencyPermissionMiddleware")({permissions,getId:req=>req.params.id});
 
 const complexController = require("../controllers/complexController");
 
@@ -34,6 +35,7 @@ router.post(
 router.put(
   "/:id",
   authMiddleware,
+  guard(["manageComplex"]),
   uploadComplexImage,
   complexController.updateComplex,
 );
@@ -49,6 +51,7 @@ router.patch(
 router.post(
   "/:id/unavailable-dates",
   authMiddleware,
+  guard(["manageAvailability"]),
   complexController.addUnavailableDates,
 );
 
@@ -56,6 +59,7 @@ router.post(
 router.delete(
   "/:id/unavailable-dates/:rangeId",
   authMiddleware,
+  guard(["manageAvailability"]),
   complexController.removeUnavailableDates,
 );
 

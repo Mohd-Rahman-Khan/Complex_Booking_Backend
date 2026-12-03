@@ -1,0 +1,12 @@
+const router=require('express').Router();
+const auth=require('../middleware/authMiddleware');
+const roles=require('../middleware/roleMiddleware');
+const c=require('../controllers/agencyAssignmentController');
+router.use(auth);
+router.post('/',roles('complex_admin'),c.create);
+router.get('/my',roles('complex_admin','agency_admin'),c.my);
+router.patch('/:id/accept',roles('agency_admin'),c.accept);
+router.patch('/:id/reject',roles('agency_admin'),c.reject);
+router.patch('/:id/revoke',roles('complex_admin'),c.revoke);
+router.patch('/:id/permissions',roles('complex_admin'),c.updatePermissions);
+module.exports=router;

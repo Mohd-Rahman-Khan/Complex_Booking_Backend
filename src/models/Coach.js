@@ -1,19 +1,36 @@
 const mongoose = require("mongoose");
 
+const ObjectId = mongoose.Schema.Types.ObjectId;
+
 const coachSchema = new mongoose.Schema(
   {
     userId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "User",
       required: true,
       unique: true,
     },
 
+    // Original complex owner
     createdBy: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "User",
       required: true,
       index: true,
+    },
+
+    // Actual user who created the coach
+    createdByUserId: {
+      type: ObjectId,
+      ref: "User",
+      default: null,
+    },
+
+    // Agency responsible for onboarding
+    createdByAgencyId: {
+      type: ObjectId,
+      ref: "Agency",
+      default: null,
     },
 
     profileImage: {
@@ -54,9 +71,11 @@ const coachSchema = new mongoose.Schema(
     workingDays: {
       type: [Number],
       default: [0, 1, 2, 3, 4, 5, 6],
+
       validate: {
         validator: (days) =>
           days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+
         message: "Invalid working days",
       },
     },
@@ -101,5 +120,15 @@ const coachSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+coachSchema.index({
+  createdBy: 1,
+  isActive: 1,
+});
+
+coachSchema.index({
+  createdByAgencyId: 1,
+  isActive: 1,
+});
 
 module.exports = mongoose.model("Coach", coachSchema);

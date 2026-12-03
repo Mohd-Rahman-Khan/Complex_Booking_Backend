@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 
+const ObjectId = mongoose.Schema.Types.ObjectId;
+
 // ==========================================
 // COACH DETAILS SNAPSHOT
 // ==========================================
@@ -28,13 +30,11 @@ const coachDetailsSchema = new mongoose.Schema(
       min: 0,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 // ==========================================
-// PRICE BREAKDOWN SCHEMA
+// PRICE BREAKDOWN
 // ==========================================
 
 const priceBreakdownSchema = new mongoose.Schema(
@@ -92,9 +92,7 @@ const priceBreakdownSchema = new mongoose.Schema(
       default: false,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 // ==========================================
@@ -117,47 +115,31 @@ const appliedDiscountSlabSchema = new mongoose.Schema(
       max: 20,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 // ==========================================
-// BOOKING PRICE SCHEMA
-// ==========================================
-
-// ==========================================
-// BOOKING PRICE SCHEMA
+// BOOKING PRICE
 // ==========================================
 
 const bookingPriceSchema = new mongoose.Schema(
   {
-    // Ground base amount before discount and GST
-
     baseAmount: {
       type: Number,
       required: true,
       min: 0,
     },
 
-    // Ground final amount including GST
-
     groundAmount: {
       type: Number,
       min: 0,
     },
-
-    // Coach fee excluding GST
 
     coachAmount: {
       type: Number,
       default: 0,
       min: 0,
     },
-
-    // ======================================
-    // DURATION DISCOUNT
-    // ======================================
 
     discountPercentage: {
       type: Number,
@@ -177,14 +159,10 @@ const bookingPriceSchema = new mongoose.Schema(
       default: null,
     },
 
-    // Ground taxable amount after discount
-
     taxableAmount: {
       type: Number,
       min: 0,
     },
-
-    // GST percentage
 
     gstPercentage: {
       type: Number,
@@ -192,23 +170,17 @@ const bookingPriceSchema = new mongoose.Schema(
       min: 0,
     },
 
-    // Combined ground and coach GST
-
     gstAmount: {
       type: Number,
       default: 0,
       min: 0,
     },
 
-    // Coach GST
-
     coachGstAmount: {
       type: Number,
       default: 0,
       min: 0,
     },
-
-    // Final payable amount
 
     totalAmount: {
       type: Number,
@@ -231,9 +203,101 @@ const bookingPriceSchema = new mongoose.Schema(
       default: [],
     },
   },
+  { _id: false },
+);
+
+// ==========================================
+// AGENCY AGREEMENT SNAPSHOT
+// ==========================================
+
+const agencyDetailsSchema = new mongoose.Schema(
   {
-    _id: false,
+    agencyId: {
+      type: ObjectId,
+      ref: "Agency",
+      required: true,
+    },
+
+    assignmentId: {
+      type: ObjectId,
+      ref: "AgencyAssignment",
+      required: true,
+    },
+
+    ownerId: {
+      type: ObjectId,
+      ref: "User",
+      required: true,
+    },
+
+    agencyName: {
+      type: String,
+      required: true,
+    },
+
+    agreementNumber: {
+      type: String,
+      required: true,
+    },
+
+    revenueModel: {
+      type: String,
+      enum: ["revenue_share", "fixed_fee", "lease", "hybrid"],
+      required: true,
+    },
+
+    agencyPercentage: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 100,
+    },
+
+    fixedMonthlyFee: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    monthlyRent: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    // Discounted ground price excluding GST
+    eligibleGroundAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    // Booking-level agency allocation
+    agencyAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    // Booking-level owner allocation
+    ownerAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+
+    settlementCycle: {
+      type: String,
+      enum: ["weekly", "monthly"],
+      default: "monthly",
+    },
+
+    calculatedAt: {
+      type: Date,
+      default: Date.now,
+    },
   },
+  { _id: false },
 );
 
 // ==========================================
@@ -248,39 +312,25 @@ const bookingSchema = new mongoose.Schema(
       required: true,
     },
 
-    // ======================================
-    // CUSTOMER DETAILS
-    // ======================================
-
     userId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "User",
       required: true,
       index: true,
     },
 
-    // ======================================
-    // COMPLEX AND SPORT
-    // ======================================
-
     complexId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "Complex",
       required: true,
       index: true,
     },
 
-    // Embedded Complex.sports._id
-
     sportId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       required: true,
       index: true,
     },
-
-    // ======================================
-    // BOOKING DATE AND TIME
-    // ======================================
 
     bookingDate: {
       type: String,
@@ -314,28 +364,20 @@ const bookingSchema = new mongoose.Schema(
     },
 
     // ======================================
-    // OPTIONAL COACH BOOKING
+    // OPTIONAL COACH
     // ======================================
 
     coachId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "Coach",
       default: null,
       index: true,
     },
 
-    // Store coach details at booking time
-    // Future coach price changes will not
-    // affect existing bookings.
-
     coachDetails: {
       type: coachDetailsSchema,
       default: null,
     },
-
-    // ======================================
-    // BOOKING PRICE
-    // ======================================
 
     price: {
       type: bookingPriceSchema,
@@ -343,17 +385,38 @@ const bookingSchema = new mongoose.Schema(
     },
 
     // ======================================
+    // AGENCY MANAGEMENT SNAPSHOT
+    // ======================================
+
+    managementType: {
+      type: String,
+      enum: ["self", "agency"],
+      default: "self",
+    },
+
+    agencyDetails: {
+      type: agencyDetailsSchema,
+      default: null,
+    },
+
+    agencySettlementStatus: {
+      type: String,
+      enum: ["not_applicable", "pending", "processing", "settled", "reversed"],
+      default: "not_applicable",
+    },
+
+    // ======================================
     // COUPON
     // ======================================
 
     couponId: {
-      type: mongoose.Schema.Types.ObjectId,
+      type: ObjectId,
       ref: "Coupon",
       default: null,
     },
 
     // ======================================
-    // PAYMENT DETAILS
+    // PAYMENT
     // ======================================
 
     paymentStatus: {
@@ -379,17 +442,9 @@ const bookingSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ["confirmed", "cancelled"],
-
-      // Fixed: pending was not in enum
-
       default: "confirmed",
-
       index: true,
     },
-
-    // ======================================
-    // CANCELLATION
-    // ======================================
 
     cancelledAt: {
       type: Date,
@@ -407,12 +462,10 @@ const bookingSchema = new mongoose.Schema(
 );
 
 // ==========================================
-// BOOKING VALIDATION
+// VALIDATION
 // ==========================================
 
 bookingSchema.pre("validate", function () {
-  // Coach details required when coach selected
-
   if (this.coachId && !this.coachDetails) {
     this.invalidate(
       "coachDetails",
@@ -420,27 +473,64 @@ bookingSchema.pre("validate", function () {
     );
   }
 
-  // Without coach booking
-
   if (!this.coachId) {
     this.coachDetails = null;
 
-    if (this.price) {
-      if (this.price.coachAmount > 0 || this.price.coachGstAmount > 0) {
-        this.invalidate(
-          "price.coachAmount",
-          "Coach charges require a selected coach",
-        );
+    if (
+      this.price &&
+      (this.price.coachAmount > 0 || this.price.coachGstAmount > 0)
+    ) {
+      this.invalidate(
+        "price.coachAmount",
+        "Coach charges require a selected coach",
+      );
+    }
+  }
+
+  if (this.managementType === "agency") {
+    if (!this.agencyDetails) {
+      this.invalidate("agencyDetails", "Agency agreement snapshot is required");
+    } else {
+      const details = this.agencyDetails;
+
+      const allocatedAmount = details.agencyAmount + details.ownerAmount;
+
+      if (Math.abs(allocatedAmount - details.eligibleGroundAmount) > 0.01) {
+        this.invalidate("agencyDetails", "Invalid agency revenue allocation");
+      }
+
+      if (this.price) {
+        const groundTaxableAmount =
+          this.price.taxableAmount ??
+          this.price.baseAmount - this.price.discountAmount;
+
+        if (
+          Math.abs(groundTaxableAmount - details.eligibleGroundAmount) > 0.01
+        ) {
+          this.invalidate(
+            "agencyDetails.eligibleGroundAmount",
+            "Agency revenue must match discounted ground amount",
+          );
+        }
       }
     }
+  }
+
+  if (this.managementType === "self") {
+    if (this.agencyDetails) {
+      this.invalidate(
+        "agencyDetails",
+        "Self-managed booking cannot have agency details",
+      );
+    }
+
+    this.agencySettlementStatus = "not_applicable";
   }
 });
 
 // ==========================================
-// INDEXES
+// EXISTING INDEXES
 // ==========================================
-
-// Ground booking availability
 
 bookingSchema.index({
   complexId: 1,
@@ -449,16 +539,11 @@ bookingSchema.index({
   status: 1,
 });
 
-// Coach booking availability
-// Across all complexes and sports
-
 bookingSchema.index({
   coachId: 1,
   bookingDate: 1,
   status: 1,
 });
-
-// Customer booking history
 
 bookingSchema.index({
   userId: 1,
@@ -466,12 +551,25 @@ bookingSchema.index({
   startTime: -1,
 });
 
-// Admin and subadmin booking list
-
 bookingSchema.index({
   complexId: 1,
   bookingDate: -1,
   startTime: -1,
+});
+
+// ==========================================
+// AGENCY INDEXES
+// ==========================================
+
+bookingSchema.index({
+  "agencyDetails.agencyId": 1,
+  bookingDate: -1,
+  paymentStatus: 1,
+});
+
+bookingSchema.index({
+  "agencyDetails.assignmentId": 1,
+  agencySettlementStatus: 1,
 });
 
 module.exports = mongoose.model("Booking", bookingSchema);

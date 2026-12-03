@@ -15,6 +15,7 @@ const isValidId = (id) =>
   typeof id === "string" && mongoose.Types.ObjectId.isValid(id);
 
 const getAdmin = async (req) => {
+  if(req.user?.role === "agency_admin" && req.agencyAccess) return User.findOne({_id:req.agencyAccess.ownerId,role:"complex_admin",isActive:true});
   if (!req.user?.userId) return null;
 
   return User.findOne({
@@ -295,6 +296,7 @@ exports.createCoach = async (req, res) => {
 
       role: "coach",
       createdBy: admin._id,
+      createdByUserId: req.user.userId,
       complexId: null,
       isActive: true,
       isPhoneVerified: false,
@@ -305,6 +307,8 @@ exports.createCoach = async (req, res) => {
     createdCoach = await Coach.create({
       userId: createdUser._id,
       createdBy: admin._id,
+      createdByUserId: req.user.userId,
+      createdByAgencyId: req.agencyAccess?.agencyId || null,
 
       profileImage,
       experience,
@@ -382,6 +386,12 @@ exports.createCoach = async (req, res) => {
 
 exports.getMyCoaches = async (req, res) => {
   try {
+    if(req.user.role === "agency_admin") {
+      const complexes = await require("../utils/agencyPermissionService").getAccessibleComplexes(req.user,["manageCoaches"]);
+      const ids = complexes.flatMap(c=>c.sports.flatMap(s=>s.coachIds||[]));
+      const coaches = await Coach.find({$or:[{_id:{$in:ids}},{createdByUserId:req.user.userId,createdBy:{$in:complexes.map(c=>c.adminId)}}]}).populate("userId","name phone email").lean();
+      return res.json({success:true,count:coaches.length,data:{coaches:coaches.map(c=>formatCoach(c,complexes)),totalCoaches:coaches.length,activeCoaches:coaches.filter(c=>c.isActive).length,inactiveCoaches:coaches.filter(c=>!c.isActive).length}});
+    }
     const admin = await getAdmin(req);
 
     if (!admin) {
